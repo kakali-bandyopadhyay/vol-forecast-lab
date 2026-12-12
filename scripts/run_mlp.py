@@ -87,13 +87,6 @@ def _folds(panel, start, end=None):
     return annual_walk_forward(panel.index, target_ok, start, end)
 
 
-def _param_count(cfg: dict) -> int:
-    hidden = int(cfg["hidden"])
-    if int(cfg["layers"]) == 1:
-        return 6 * hidden + 1
-    return hidden * hidden + 7 * hidden + 1
-
-
 def _require_committed(relative: str) -> None:
     tracked = subprocess.run(
         ["git", "ls-files", "--error-unmatch", relative],
@@ -177,23 +170,13 @@ def select_stage() -> int:
     selection.to_parquet(RESULTS / "mlp_selection.parquet", index=False)
 
     scores = selection.groupby("config")["mean_qlike"].mean()
-    best_score = float(scores.min())
-    candidates = scores[scores <= best_score + 1e-12]
-    chosen = min(
-        candidates.index,
-        key=lambda name: (
-            _param_count(configs[name]),
-            -float(configs[name]["weight_decay"]),
-            int(configs[name]["hidden"]),
-            int(configs[name]["layers"]),
-        ),
-    )
+    chosen, best_score = mlp.select_config(scores, configs)
     chosen_config = configs[chosen]
 
     manifest = {
         "chosen_config": chosen_config,
         "config_id": chosen,
-        "validation_mean_qlike": float(scores[chosen]),
+        "validation_mean_qlike": best_score,
         "code_commit": git_commit(),
         "torch_version": torch.__version__,
         "n_configs": len(configs),

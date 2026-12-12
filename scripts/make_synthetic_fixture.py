@@ -16,7 +16,22 @@ import pandas as pd
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT_ID = "20240101T000000Z"
+GENERATOR_VERSION = "1.0.0"
 SEED = 20261115
+DGP_SUMMARY = {
+    "returns": "r_t = sqrt(sigma2_t) * z_t, z_t ~ Normal(0, 1)",
+    "variance": "sigma2_(t+1) = 2e-6 + 0.08 * r_t^2 + 0.90 * sigma2_t",
+    "variance_parameters": {"omega": 2e-6, "alpha": 0.08, "beta": 0.90},
+    "vix_close": "max(9.0, 100 * sqrt(252 * sigma2_t) * 1.15 + epsilon_t)",
+    "vix_noise": "epsilon_t ~ Normal(0, 0.5^2)",
+    "vix_premium_multiplier": 1.15,
+    "interpretation": (
+        "GARCH(1,1) is the volatility data-generating process. Synthetic VIX is a noisy, "
+        "scaled observation of latent variance with an imposed 15% multiplier, not a realistic "
+        "options-implied variance measure. Model rankings and implied/realised spreads reflect "
+        "these simulator choices, not evidence about market data."
+    ),
+}
 SPY_COLUMNS = [
     "date", "open", "high", "low", "close", "adjOpen", "adjHigh", "adjLow",
     "adjClose", "volume", "adjVolume", "divCash", "splitFactor",
@@ -205,6 +220,12 @@ def generate(output_dir: Path) -> list[Path]:
     _write_text(snapshot_dir / "manifest.json", json.dumps(snapshot_manifest, indent=2) + "\n")
     root_manifest = {
         "data_classification": "SYNTHETIC – not market data",
+        "generator": {
+            "name": "make_synthetic_fixture.py",
+            "version": GENERATOR_VERSION,
+            "seed": SEED,
+        },
+        "data_generating_process": DGP_SUMMARY,
         "snapshots": {SNAPSHOT_ID: snapshot_manifest},
     }
     _write_text(output_dir / "snapshot_manifest.json", json.dumps(root_manifest, indent=2) + "\n")

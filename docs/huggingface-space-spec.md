@@ -1,0 +1,240 @@
+# Hugging Face Space specification — Forecast Lab demo
+
+**Status:** Proposed · **Scope:** v1 portfolio demo
+**Owner:** Kakali Bandyopadhyay
+**Decision dependency:** proposed [ADR 0013](adr/0013-synthetic-demo-publication.md) must be accepted before any public data artifact is published.
+
+## 1. Summary and deliverables
+
+Create a public Gradio Space for an interactive, read-only demonstration of the forecasting study using forecasts freshly derived from the checked-in synthetic fixture. The demo shows one 30-calendar-day cumulative variance forecast at a time, plus model-vs-realised comparisons over the fixture's synthetic test window. It does not run the headline study or use live/licensed market data.
+
+There are two separately owned deliverables:
+
+- **In this repository:** additive synthetic artifact builder, committed and hash-approved demo artifact, Gradio app, publication checks, tests, and a gated GitHub Actions sync workflow.
+- **In the portfolio repository:** update `W:\Projects\kakali-bandyopadhyay.github.io\index.html` to add a demo link and embed preview for the Space. The screenshot mockup is a visual handoff; this repository does not own that page.
+
+The forecast study's existing evaluation scripts and outputs remain the research record. Hugging Face hosts the demo app and its expressly synthetic artifact; it does not replace FastAPI, MLflow, Airflow, or the research dashboard.
+
+## 1.1 Portfolio layout and styling reference
+
+![Current portfolio mockup showing the forecasting demo and its simulator caveat](mockups/huggingface-portfolio-mockup-v4.png)
+
+This is a layout reference, not a pixel-perfect contract. It extends the portfolio page shown in the original screenshot and is implemented in the separate portfolio repository.
+
+- Keep the portfolio's centered content column, author header, research banner, filter pills, and featured-build card.
+- Add a dark blue **Try interactive demo** button and a Hugging Face label inside the featured build card. Link to the live Space and, where possible, jump to the embedded panel.
+- Add the **Forecast Lab — interactive demo** panel beneath the featured card and before **More builds**. Embed the public Space; keep a direct link visible at all times as the fallback.
+- Match the portfolio's pale blue-gray background, white cards, thin blue borders, dark blue headings/actions, muted controls, and restrained shadows. Use an amber synthetic-data notice with AA contrast.
+- The embed must reflow at 360 px: stack controls, allow the chart to scroll or resize without page overflow, and put its legend below the chart. Include a `noscript` fallback link and microcopy that a sleeping Space may take a moment to wake.
+- Show the notice above the controls and results, including the embedded view. The Space app itself must keep the notice visible in every tab/result state.
+
+The mockup's chart and loss values are visual placeholders, not measured results. It specifies the date-axis comparison chart, complete-origin count, outcome-neutral table, metric calculation footnote, and fixture DGP disclosure. The implementation must use the generated synthetic artifact and display the full 40-character builder source commit SHA (or link to that commit).
+
+## 2. Goals and v1 boundary
+
+- Let a reviewer inspect model forecasts, realised 30-day targets, per-date losses, and descriptive window means in a browser.
+- Reuse the existing M0–M4 model implementations and loss definitions without changing the research protocol or registered outputs. The only permitted research-path change is the behavior-preserving `select_config` extraction specified in §5.0.
+- Demonstrate the forecast pipeline's horizon, floor rule, missing-date handling, and provenance on synthetic data only.
+- Make the serving app small, offline at runtime, read-only, CPU-only, and straightforward to remove.
+
+**V1 scope:** one forecast origin selected from the generated fixture; one fixed complete synthetic test window for the model comparison; no uploads, arbitrary user-defined date ranges, model fitting in the Space, user-provided inputs, or custom inference. The origin and comparison-window dates are derived from complete targets and recorded in the artifact manifest rather than hard-coded in the UI.
+
+## 3. Non-goals
+
+- Reproducing headline results from the licensed real-data snapshot or claiming the synthetic results validate the models.
+- Publishing any vendor-provided SPY/VIX row, return, realised-variance, real forecast, loss, HAR input, or real-data-derived scalar.
+- Running the study's full significance-testing suite or using the synthetic demo to revise hypotheses or results.
+- Hugging Face Inference Providers, pretrained language models, agent answers, trading signals, or investment advice.
+- Replacing the existing research dashboard or the existing FastAPI endpoints.
+
+## 4. User experience and chart contract
+
+Persistent notice: **“SYNTHETIC — not market data. Research demonstration only; not investment advice or a trading system.”** It appears above the tabs, controls, chart, and result tables in both the Space and portfolio embed. Directly beneath it, show this simulator caveat in every view: **“Generator: GARCH(1,1). VIX is a noisy, scaled observation of latent variance. Rankings reflect this simulator, not market evidence.”**
+
+### Forecast lookup
+
+- Controls: one valid `as_of` date from the generated set and a model (`M0`–`M4`). The app exposes only origins whose forward 30-day target is complete.
+- Result: the selected model's `raw_30d`, `floored_30d`, floor flag, `realised_30d`, and model label. State that all values are **30-day cumulative variance in decimal units**.
+- Show a point comparison or compact table for all models at that single origin, plus the realised value. A single origin is a point; do not draw a time-series line from it.
+- For M4, show the three seed forecasts or their min–max spread alongside the three-seed mean. The published M4 forecast is the mean across seeds on the forecast level scale, consistent with `mlp.forecast_fold`.
+- A missing model/date selection returns an explicit empty state. Never interpolate, extrapolate, or derive a forecast in the UI.
+
+### Model comparison
+
+- Use the complete synthetic test-window origins included in the artifact. The fixture has sessions from 2010-01-04 through 2020-12-31; expected origins begin 2020-01-02 and end around 2020-11-27 (approximately 230 origins). The builder computes and records the exact endpoints and count; a target is included only when all sessions in `(t, t + 30 calendar days]` are available.
+- Chart `realised_30d` and each model's `floored_30d` against **forecast origin date**. Chart title: **Forecast and realised 30-day variance by origin date**. Y-axis: **30-day cumulative variance (decimal)**. Do not plot horizon-day term structures: only one cumulative 30-day total is persisted for each origin.
+- Use distinct colors plus marker shapes or dash patterns; provide chart alt text describing the series and date range. The legend identifies realised and M0–M4. No series is highlighted as “best.”
+- Under the chart, state: **“Each point compares the forecast made at date t with variance realised over the next 30 calendar days.”** This distinguishes a forecast made at t from the later target window `(t, t + 30 days]`.
+- Show a comparison table for mean QLIKE and mean squared error across this fixed complete window. State once: **“n = {count} complete origins, all models.”** Caption it **“Window means — descriptive only”** and say lower is the metric's numerical direction, not evidence of statistical significance or superiority.
+- QLIKE is computed against `floored_30d`; squared error is computed against `raw_30d`, matching the study. Display three significant figures and avoid silently changing units.
+- Repeat in the comparison caption: **“QLIKE uses floored forecasts; squared error uses raw forecasts.”** The two displayed metrics use different forecast series.
+
+## 5. Artifact derivation and schema
+
+### 5.0 How the artifact is built
+
+The checked-in fixture contains input SPY/VIX-shaped CSVs and manifests, but no forecasts or losses. Do not claim those output tables already exist in `fixtures/synthetic/`, and do not invoke `scripts/run_eval.py` on the fixture: that research runner intentionally checks the real panel hash and frozen real-study counts.
+
+The fixture's data-generating process (DGP) answers part of the featured research question by construction. `scripts/make_synthetic_fixture.py` simulates returns from a GARCH(1,1) volatility process with parameters `omega=2e-6`, `alpha=0.08`, and `beta=0.90`. Its synthetic VIX close is `max(9, 100 * sqrt(252 * sigma2_t) * 1.15 + Normal(0, 0.5))`: a noisy, scaled observation of latent variance with an imposed 15% multiplier, not a realistic options-implied variance measure. This DGP structurally favors M3's model class and supplies M2 with a proxy for the latent state; any model ranking or implied/realised spread shown by the demo reflects those simulator choices, not evidence about real markets. Keep this explanation visible in the UI. The fixture manifest must carry the generator version, seed, parameters, formulas, and interpretation so this disclosure is sourced from committed metadata.
+
+Add `scripts/build_hf_artifact.py` as a separate, additive entry point. It loads the synthetic fixture in an isolated temporary repo/panel context (following the temp-copy pattern in `scripts/smoke_run.py`) and uses the shared low-level research functions directly: `volab.models.har`, `volab.models.garch`, `volab.models.mlp`, `volab.models.apply_floor`, `volab.models.to_total`, `volab.models.baselines`, `volab.splits`, `volab.losses`, and the existing panel-building/target code. It must not call the real-data-bound `run_eval.py`.
+
+- Recompute the panel from the fixture. Derive the test folds, forecast counts, and complete-origin list from the panel and splitter output; do not copy `EXPECTED_FOLDS` or `EXPECTED_FORECASTS` into the new builder.
+- Recompute `F_min` from the synthetic panel's training window using the existing 1st-percentile floor rule. Never read or reuse the real panel's `F_min`, selected MLP configuration, or another scalar fitted/selected from the real snapshot.
+- Produce M0–M3 with the same fold rules and primitive model functions as the research path. M0–M2 use the existing expanding walk-forward schedule; M3 uses the same refit schedule and GARCH forecast routine.
+- Produce M4 with the existing MLP primitives and three-seed level-scale average. Run the frozen 18-configuration selection procedure on synthetic validation folds from 2016-01-01 through 2019-11-29; select only from those validation results. Do not import the selected configuration from the real-data manifest or inspect synthetic test results during selection. Preserve per-seed forecasts in a sidecar so the UI can show the three-seed spread.
+- Keep validation score aggregation and its deterministic tie-break in `volab.models.mlp.select_config(scores, configs)`. `scripts/run_mlp.py` calls that helper so synthetic and research selection cannot drift. This is the one permitted behavior-preserving extraction in the research path; output values and manifests must remain unchanged.
+- Compute every per-date loss with `volab.losses` from the published forecast table. M4 is generated separately from `results/losses.parquet`; it must not be assumed to exist there.
+- Provide `--verify-real-parity` as a local-only check. Compare M0–M3 mean QLIKE to `results/losses.parquet` at absolute tolerance `1e-12`. For M4, compare the shared selection helper's result on real validation scores with `results/mlp_select_manifest.json`'s `config_id` and score, then use that selected config for a small fixed spot-check against `results/mlp_forecasts.parquet`. Do not rerun the 18-config selection and full M4 test fit for this parity check. Skip when private ignored files are absent; never copy real results into `hf_space/`.
+
+### 5.1 Published artifact files
+
+After ADR 0013 is accepted, commit generated artifacts under `hf_space/data/` so the exact payload is reviewable in a PR. Until acceptance, `.gitignore` must ignore the entire `hf_space/data/` path so a broad `git add hf_space` cannot publish a series prematurely.
+
+- `forecasts.parquet`: projection of the study forecast schema: `date`, `model`, `realised_30d`, `raw_30d`, `floored_30d`, `floored`; add `model_label` for display. Do not include `snapshot_id`. The 30-day horizon is a manifest-level constant, not a row field.
+- `m4_seeds.parquet`: `date`, `seed_0`, `seed_1`, `seed_2`, and `seed_mean`, all at the same scale/units as M4's forecast table. The sidecar avoids null seed columns on M0–M3 rows. The UI computes and displays the per-date seed min–max spread.
+- `losses.parquet`: `model`, `date`, `qlike`, `squared_error`, and `model_label`; no `snapshot_id`. Compute both losses with `volab.losses` from `forecasts.parquet`: QLIKE against `floored_30d`, squared error against `raw_30d`.
+- `manifest.json`: integer `schema_version: 1`; decoded Unicode `data_classification` copied exactly from the fixture root manifest; fixture ID; fixture input hashes; generator name/version/seed and DGP summary copied from that manifest; full `source_commit` SHA of the already committed builder/model code; model/fold configuration; `horizon_days: 30`; synthetic training-window `F_min` rule; exact forecast-origin range/count; Python and dependency versions; and a list of hashes for all three data tables. No real snapshot ID or real-data-derived model selection/configuration is permitted. Generate the artifact only after the builder code is committed, so the source commit is a real, reviewable commit and is not self-referential.
+- `hf_space/approved.sha256`: repo-side reviewed hashes for each data table and `manifest.json`. Keep this checksum file out of the Space payload; the Space cannot verify it. Generate and review it with the artifact PR.
+
+Set `schema_version` to integer 1. The app accepts schema 1 only and fails closed for any other value. Sort rows by model then date, normalize timestamps/float serialization, use the pinned builder environment, and write Parquet with a fixed engine/options so artifact hashes are reproducible. The generator/DGP fields are required UI content, not optional metadata.
+
+### 5.2 Publication boundary and allowlist
+
+Pattern checks on timestamp-shaped snapshot IDs are insufficient: the synthetic and real IDs have the same shape. The publisher uses an explicit, committed allowlist and exact hashes instead.
+
+- The release allowlist names every file permitted in the Space payload: Space metadata/README, `app.py`, pinned runtime requirements, license, the three Parquet files, and `manifest.json`. `approved.sha256` and the release allowlist themselves remain repo-side. Fail if the staging payload has a missing or extra file. The workflow syncs only that validated staging directory.
+- Validate every artifact data-file and manifest hash against repo-side `hf_space/approved.sha256` before staging and again before publishing. A mismatch or unapproved new file fails the release.
+- Build the real-data deny-list from committed truth at publish time: all keys in `data/snapshot_manifest.json`; every non-synthetic URL in that manifest, including Tiingo, Cboe, and FRED sources; and protected paths/patterns `data/snapshots/`, `.env`, `mlruns/`, `results/forecasts.parquet`, `results/mlp_forecasts.parquet`, `results/losses.parquet`, and `results/har_inputs.parquet`.
+- Compare the JSON-decoded output classification string exactly with the JSON-decoded fixture classification string; the UI's separately authored notice uses its own typographic dash and is not part of this equality check. Require the synthetic fixture ID and every actual fixture CSV hash to match its committed fixture manifest; this catches changes caused by the AST-derived date constants in `make_synthetic_fixture.py`.
+- The existing `build_dashboard.assert_no_market_series` is not the Space guard: it rejects series longer than 50 values and would reject the explicitly approved synthetic forecast history. Keep that checker unchanged for its dashboard contract. Add a stronger Space-specific validator that enforces the exact artifact allowlist/hashes, synthetic provenance, allowed schema, finite numeric values, and no forbidden path/metadata.
+
+## 6. Architecture and ownership
+
+```mermaid
+flowchart LR
+  A[Committed synthetic input fixture] --> B[Additive artifact builder]
+  B --> C[Local ignored artifact + local parity evidence]
+  C --> D[Accept ADR 0013]
+  D --> E[Commit reviewed Parquet + manifest + hashes]
+  E --> F[Rebuild-and-hash verification in pinned CI]
+  F --> G[Allowlisted staging payload]
+  G --> H[Manual GitHub Actions publish]
+  H --> I[HF Space: read-only Gradio app]
+  I --> J[External portfolio embed + always-visible fallback link]
+```
+
+- **Builder:** `scripts/build_hf_artifact.py`, offline synthetic mode plus local-only real-parity mode.
+- **Space source:** `hf_space/README.md`, `hf_space/app.py`, `hf_space/requirements.txt`, `hf_space/LICENSE`, `hf_space/data/*`, and explicit repo-side release allowlist. Checksums stay in `hf_space/approved.sha256`, outside the Space payload. Do not install repository-wide `requirements.txt` in the Space.
+- **CI:** add artifact rebuild/hash verification and unit tests to `.github/workflows/ci.yml`, extending its synthetic fixture/temp-copy approach. Publication is a separate manually dispatched workflow and is blocked unless tests, hash validation, payload file-set validation, and ADR 0013 acceptance have passed.
+- **Portfolio integration:** update the external portfolio repo's root `index.html` to embed the Space and show its direct URL. The direct link is always visible, so it remains usable while the iframe is loading, sleeping, or unavailable. Add a `noscript` link and a short cold-start note.
+
+GitHub is source of truth for the in-repo builder, committed artifact, app, and workflow. The portfolio site's own repository is source of truth for the portfolio card/embed. The Space is a deployment target, not the sole copy of any source or artifact.
+
+## 7. Space packaging and deployment values
+
+Proposed Space ID: `kakali-bandyopadhyay/vol-forecast-lab-demo` (verify availability and account ownership before creating it).
+
+Use this initial config in the Space `README.md` YAML front matter:
+
+```yaml
+title: Volatility Forecast Lab
+emoji: 📈
+colorFrom: blue
+colorTo: indigo
+sdk: gradio
+sdk_version: "6.33.0"
+python_version: "3.12"
+app_file: app.py
+license: mit
+suggested_hardware: cpu-basic
+pinned: true
+startup_duration_timeout: 10m
+short_description: Synthetic 30-day volatility demo.
+```
+
+Pin runtime dependencies in `hf_space/requirements.txt` to the repo-reviewed compatible versions: `gradio==6.33.0`, `pandas==3.1.1`, `pyarrow==26.0.1`, and `matplotlib==3.11.2`. Use `app_file: app.py`; launch on `0.0.0.0:7860`. Do not install `torch`, `arch`, `mlflow`, FastAPI, or the full project requirements in the Space. Its app only reads and charts committed Parquet artifacts; all fitting happens in the build environment.
+
+`cpu-basic` is the suggested target, not an automatic hardware assignment. Confirm the account's available Space hardware/plan before launch. Public Spaces expose source and app; the selected public Space and its data are intentionally synthetic. Configure a fine-grained write token scoped only to the proposed Space as a GitHub secret. Pin the reviewed `huggingface/hub-sync` action by commit SHA; sync the validated staging directory (not the whole source repo). Initial deployment is manual via `workflow_dispatch`, after CI passes and the approved artifact is committed.
+
+The artifact build environment must use `python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64` on `linux/amd64`, plus exact project dependencies. In that pinned image, artifact generation must be byte-identical. If run in another supported environment, numeric values must agree within `1e-9`; the Space itself is runtime-only and never rebuilds the forecast artifact.
+
+For Gradio, enable a bounded queue with per-handler concurrency 1 and maximum queue size 16, `debug=False`, and no file upload components. Inputs are enums/date selections from the committed dataset only. Review Gradio/Hugging Face analytics defaults before launch and disable any optional telemetry not needed for the demo.
+
+## 8. Security, licensing, and research controls
+
+- Publication of per-date forecast and loss values is a narrow synthetic-only exception to ADR 0003, not permission to publish equivalent real-data-derived series. ADR 0013 is proposed and must be accepted before public release.
+- `F_min` and M4 configuration are derived from the synthetic training/validation portions only. The app must not expose the real training-window floor, real selected configuration, real snapshot ID, or real outputs.
+- Use the Space-specific allowlist/hash/provenance guard in §5.2. Keep the existing dashboard guard unchanged. The only research-path edit permitted is the behavior-preserving extraction of MLP selection into `volab.models.mlp.select_config`; registered research outputs and protocol must remain unchanged.
+- Public Space source, files, and app are public. No credentials, private inputs, user uploads, real outputs, or outbound data-fetch features are allowed.
+- The demo's M0–M4 outputs are illustrative synthetic-sample results and must not be described as reproducing the headline study, proving model superiority, or validating a trading use.
+- A takedown runbook is required before publish. **Owner:** Kakali Bandyopadhyay. On suspected exposure: disable deployment and make the Space private; revoke/rotate the Space-scoped token; inspect Space branches/history and the published artifact; recreate the Space or force-push a clean history if removal from history is needed; verify the public URL and embeds no longer reveal the old payload; document the incident and resolution. A sync deletion alone is not considered a history purge.
+
+## 9. Acceptance criteria
+
+### 9A. In this repository
+
+1. Synthetic artifact generation reads only the checked-in fixture and pinned code; no network calls or credentials are required. The artifact includes generator version, seed, DGP parameters/formulas, and the simulator caveat.
+2. Rebuild in the pinned `linux/amd64` CI image is byte-identical to committed artifact hashes; supported alternate environments remain within `1e-9` numeric tolerance. Git attributes preserve fixture and artifact bytes across checkout.
+3. A local-only parity check compares M0–M3 mean QLIKE to real `results/losses.parquet` at `1e-12`. For M4 it compares shared selection helper config ID/score to the real selection manifest and spot-checks fixed dates against real MLP forecasts. Skip without local private files; never write real data to the Space directory.
+4. `volab.models.mlp.select_config` reproduces the committed local MLP selection ID and score. The extraction leaves research outputs and manifests unchanged.
+5. The artifact schema preserves `realised_30d`, `raw_30d`, `floored_30d`, and `floored`; M4 seed mean/spread are in a sidecar; horizon and exact synthetic classification are in the manifest.
+6. Publication fails on any non-allowlisted payload file, hash mismatch, real snapshot ID/source URL, protected path, credential, or real-derived metadata/value. `approved.sha256` remains repo-side.
+7. Incomplete target origins are absent. The manifest records the exact date range and count; the UI shows no origin beyond that range and states the complete-origin count.
+8. The app starts from bundled artifacts with no external API/model download or fitting; invalid schema or bad files fail closed.
+9. Forecast lookup shows one origin as values/points, with model, realised target, floor result/flag, units, date and provenance. Missing combinations yield an empty state. M4 exposes the mean and three-seed spread.
+10. The comparison chart title and axes match §4, compares forecast origins to subsequent realised windows, includes realised plus M0–M4, and distinguishes series by more than color. Caption states metric inputs; table says “Window means — descriptive only”; no model is marked as winner.
+11. The synthetic notice and GARCH/VIX simulator caveat appear above controls/results in every app state. UI tests cover empty state, metric behavior, notice visibility in every view, and no incomplete origin.
+12. The app displays full builder source commit SHA or a link to it and the synthetic fixture ID. It makes no live-data/trading claims.
+
+### 9B. External portfolio repository
+
+1. The portfolio page at 360 px embeds the Space when reachable and always shows a direct fallback link when it is sleeping or unreachable; it does not overflow horizontally and retains a `noscript` fallback.
+2. The portfolio change is made and reviewed in `W:\Projects\kakali-bandyopadhyay.github.io`, separately from this repository's Space implementation.
+
+## 10. Test plan
+
+Add these tests as part of implementation; they are proposed test targets, not yet present:
+
+- `tests/test_mlp.py`: selection helper tie-break and, when local ignored result files exist, reproduction of the committed selected config ID and score.
+- `tests/test_synthetic_fixture.py`: fixture generator version, seed, DGP metadata and disclosure.
+- `tests/test_hf_artifact.py`: schema version, correct columns and floor flag, complete target dates, fixture classification/hash, deterministic build, M4 mean and seed-spread construction, fixed artifact hashes, Git attributes and `.gitignore` gate, and cross-environment numerical tolerance where practical.
+- `tests/test_hf_app.py`: single-origin lookup, unsupported date/model empty state, QLIKE uses floored forecasts, squared error uses raw forecasts, M4 seed spread, no incomplete target, fixed comparison-window labels, metric direction/caption, disclaimer present in every tab and result view, chart labels/alt text, and no winner highlight.
+- `tests/test_hf_publication.py`: exact file-set allowlist, approved SHA validation, real IDs and source URLs parsed from `data/snapshot_manifest.json`, forbidden paths/files/credentials/columns, exact fixture classification and input hashes, and rejection of a mutated/extra payload file.
+- `tests/test_hf_real_parity.py`: local-only, skip when ignored real panel/results are missing; otherwise compare M0–M3 mean QLIKE to `results/losses.parquet` at `1e-12` and M4 from `results/mlp_forecasts.parquet`.
+- Portfolio repository check/manual QA: 360 px layout, successful iframe, sleeping/unreachable fallback, keyboard focus, notice visibility, and `noscript` link.
+
+CI extends the existing two-version Python test job and `smoke_run.py` fixture isolation pattern. Heavy synthetic MLP artifact generation can run in a dedicated pinned builder container job. The separate publish workflow depends on successful CI and runs artifact/hash/payload verification before upload. Do not put real local parity data into CI artifacts or logs.
+
+## 11. Rollout and approval gates
+
+1. Implement the behavior-preserving MLP selection helper extraction, fixture DGP metadata, builder, packaging, and tests. Keep `hf_space/data/` ignored in `.gitignore`.
+2. Generate artifacts locally from the committed builder code while the output path remains ignored. Verify fixture hashes, schema, dates/count, DGP disclosure, M0–M3 real parity, M4 config ID/score and fixed-date spot checks, exact source commit, and the complete staging file set. Do not add the generated files to Git.
+3. Review the local artifact and evidence, then accept ADR 0013. The artifact review is the acceptance evidence; the ADR must be accepted before the first public Git commit of forecast series.
+4. After acceptance, remove the temporary `.gitignore` rule, commit `hf_space/data/` and repo-side `approved.sha256` in a separately reviewed artifact change. The publish workflow rebuilds and verifies these committed files; it never publishes a newly generated, unreviewed artifact.
+5. Run CI and review the staged Space file list, pinned runtime values, release allowlist, and takedown runbook.
+6. Create the public Space, set the reviewed config/dependencies, choose available CPU hardware, and configure the fine-grained token secret.
+7. Manually dispatch sync. Verify the Space repository/history and live app, including the disclaimer, simulator caveat, exact synthetic provenance, and absence of real values.
+8. Record the Space URL and demo status in this repository's `README.md` and `EVIDENCE.md`.
+9. Update `W:\Projects\kakali-bandyopadhyay.github.io\index.html` in its own change with the **Try interactive demo** link, embedded Space, direct fallback link, cold-start microcopy, responsive behavior, and `noscript` link. Review at 360 px and record the external acceptance result.
+10. Consider automatic main-branch publishing only after manual releases are stable.
+
+## 12. Risks and open questions
+
+- **Scientific parity on synthetic data:** sharing model primitives does not imply the synthetic performance reproduces the real study. Keep the disclaimer and local real-parity check; do not publish synthetic metrics as research findings.
+- **Public artifact and Git history:** exact-hash allowlisting prevents accidental extras but does not erase prior public history. Follow the takedown runbook; never rely on delete-style sync to purge history.
+- **Runtime drift:** Gradio/Python compatibility, HF config fields (`license`, `sdk_version`, `python_version`, `suggested_hardware`, `startup_duration_timeout`, and `short_description` length), and hardware plans change. Recheck those exact values against the current Space config reference and account plan before launch; pin and record any reviewed update.
+- **External portfolio ownership:** its HTML is outside this repository. The portfolio link/embed must land in a separate change to the actual site repo; it cannot be claimed complete by the Space repository alone.
+- **MLP cost/reproducibility:** selecting a synthetic M4 config adds an offline fitting step. Measure build time in CI; if it exceeds the CI budget, narrow the synthetic validation design in a documented proposal without using the real selected config or test period.
+- **Analytics:** inspect the Space/Gradio defaults at implementation and document whether any platform-level request metadata is collected.
+- **Space availability:** confirm that the proposed namespace is available, the account can create a public Gradio Space, and the selected CPU hardware fits the account's plan before the deployment step.
+
+## 13. Hugging Face references
+
+- [Spaces overview](https://huggingface.co/docs/hub/spaces-overview)
+- [Spaces configuration reference](https://huggingface.co/docs/hub/spaces-config-reference)
+- [Gradio Spaces dependencies](https://huggingface.co/docs/hub/spaces-dependencies)
+- [Gradio 6.33.0 release metadata](https://pypi.org/project/gradio/6.33.0/)
+- [Embed a Space in another website](https://huggingface.co/docs/hub/spaces-embed)
+- [Managing Spaces with GitHub Actions](https://huggingface.co/docs/hub/spaces-github-actions)
+- [Python 3.12.16 slim Bookworm image tags](https://hub.docker.com/_/python/tags?name=3.12.16-slim-bookworm)

@@ -19,3 +19,4 @@ and `FINDINGS.md`. Numbers come from committed result files only.
 | [0010](0010-cache-and-rate-limit.md) | Redis search cache and token-bucket limiter, failing open | Accepted |
 | [0011](0011-supervisor-subagents-and-memory.md) | Supervisor + tool-scoped sub-agents, typed handoffs, explicit-only scoped memory | Accepted, known limits |
 | [0012](0012-agent-sdk-port.md) | Lean Claude Agent SDK port of the pre-registered supervisor eval | Accepted, evaluation limits reported |
+| [0013](0013-synthetic-demo-publication.md) | Narrow publication exception for hash-approved synthetic forecast artifacts | Proposed; acceptance required before public release |

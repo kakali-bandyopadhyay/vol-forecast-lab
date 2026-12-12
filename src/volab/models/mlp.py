@@ -46,6 +46,35 @@ def config_id(cfg: dict) -> str:
     return f"h{cfg['hidden']}_l{cfg['layers']}_wd{cfg['weight_decay']:g}"
 
 
+def _param_count(cfg: dict) -> int:
+    """Parameter count used by the MLP validation-selection tie-break."""
+    hidden = int(cfg["hidden"])
+    if int(cfg["layers"]) == 1:
+        return 6 * hidden + 1
+    return hidden * hidden + 7 * hidden + 1
+
+
+def select_config(scores: pd.Series, configs: dict[str, dict]) -> tuple[str, float]:
+    """Select the lowest validation-mean-QLIKE config with the frozen deterministic tie-break.
+
+    Scores within 1e-12 of the minimum are tied. Prefer fewer parameters, then greater weight
+    decay, then lower hidden width and fewer layers. Returns the selected config ID and its score.
+    This shared helper keeps research selection and synthetic demos on the same rule.
+    """
+    best_score = float(scores.min())
+    candidates = scores[scores <= best_score + 1e-12]
+    chosen = min(
+        candidates.index,
+        key=lambda name: (
+            _param_count(configs[name]),
+            -float(configs[name]["weight_decay"]),
+            int(configs[name]["hidden"]),
+            int(configs[name]["layers"]),
+        ),
+    )
+    return str(chosen), float(scores[chosen])
+
+
 def log_inputs(features, per_session_iv) -> np.ndarray:
     """Log of M2's four inputs, shape (n, 4).
 

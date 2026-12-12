@@ -6,6 +6,9 @@ No panel file is read.  The annual-fold test uses the real XNYS calendar only to
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import exchange_calendars as xcals
 import numpy as np
 import pandas as pd
@@ -187,6 +190,39 @@ def test_grid_has_eighteen_unique_configs_and_log_inputs_rejects_zero():
     features = pd.DataFrame({"rv_d": [1.0, 0.0], "rv_w": [1.0, 1.0], "rv_m": [1.0, 1.0]})
     with pytest.raises(ValueError, match="positive"):
         mlp.log_inputs(features, np.ones(2))
+
+
+def test_select_config_uses_the_frozen_tie_break():
+    configs = {mlp.config_id(cfg): cfg for cfg in mlp.GRID}
+    scores = pd.Series(
+        {
+            "h8_l1_wd0": 0.25,
+            "h8_l1_wd0.0001": 0.25 + 5e-13,
+            "h16_l1_wd0.001": 0.25 + 2e-12,
+        }
+    )
+
+    chosen, score = mlp.select_config(scores, configs)
+
+    assert chosen == "h8_l1_wd0.0001"
+    assert score == pytest.approx(0.25 + 5e-13, abs=1e-15)
+
+
+def test_select_config_reproduces_local_committed_selection_outputs():
+    repo = Path(__file__).resolve().parents[1]
+    selection_path = repo / "results" / "mlp_selection.parquet"
+    manifest_path = repo / "results" / "mlp_select_manifest.json"
+    if not selection_path.is_file() or not manifest_path.is_file():
+        pytest.skip("local real-data MLP selection outputs are absent")
+
+    selection = pd.read_parquet(selection_path)
+    scores = selection.groupby("config")["mean_qlike"].mean()
+    configs = {mlp.config_id(cfg): cfg for cfg in mlp.GRID}
+    chosen, score = mlp.select_config(scores, configs)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    assert chosen == manifest["config_id"]
+    assert score == pytest.approx(manifest["validation_mean_qlike"], rel=0, abs=1e-12)
 
 
 # --- annual grid -----------------------------------------------------------

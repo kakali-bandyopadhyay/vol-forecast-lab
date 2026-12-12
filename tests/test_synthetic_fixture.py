@@ -92,6 +92,23 @@ def test_fixture_covers_window_start_through_2020_without_missing_values() -> No
     assert np.isfinite(spy.select_dtypes(include="number").to_numpy()).all()
 
 
+def test_fixture_manifest_records_generator_seed_and_data_generating_process() -> None:
+    fixture_dir = REPO_ROOT / "fixtures" / "synthetic" / "data"
+    manifest = json.loads((fixture_dir / "snapshot_manifest.json").read_text(encoding="utf-8"))
+
+    assert manifest["data_classification"] == "SYNTHETIC – not market data"
+    assert manifest["generator"] == {
+        "name": "make_synthetic_fixture.py",
+        "version": "1.0.0",
+        "seed": 20261115,
+    }
+    dgp = manifest["data_generating_process"]
+    assert dgp["variance_parameters"] == {"omega": 2e-6, "alpha": 0.08, "beta": 0.90}
+    assert dgp["vix_premium_multiplier"] == 1.15
+    assert "GARCH(1,1) is the volatility data-generating process" in dgp["interpretation"]
+    assert "not evidence about market data" in dgp["interpretation"]
+
+
 def test_generated_headers_match_real_snapshot_when_available() -> None:
     """CSV headers mirror the real snapshot when the repository snapshot is present."""
     real_dir = REPO_ROOT / "data" / "snapshots" / "20261112T071104Z"

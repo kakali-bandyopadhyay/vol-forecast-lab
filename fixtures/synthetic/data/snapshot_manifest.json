@@ -1,5 +1,23 @@
 {
   "data_classification": "SYNTHETIC \u2013 not market data",
+  "generator": {
+    "name": "make_synthetic_fixture.py",
+    "version": "1.0.0",
+    "seed": 20261115
+  },
+  "data_generating_process": {
+    "returns": "r_t = sqrt(sigma2_t) * z_t, z_t ~ Normal(0, 1)",
+    "variance": "sigma2_(t+1) = 2e-6 + 0.08 * r_t^2 + 0.90 * sigma2_t",
+    "variance_parameters": {
+      "omega": 2e-06,
+      "alpha": 0.08,
+      "beta": 0.9
+    },
+    "vix_close": "max(9.0, 100 * sqrt(252 * sigma2_t) * 1.15 + epsilon_t)",
+    "vix_noise": "epsilon_t ~ Normal(0, 0.5^2)",
+    "vix_premium_multiplier": 1.15,
+    "interpretation": "GARCH(1,1) is the volatility data-generating process. Synthetic VIX is a noisy, scaled observation of latent variance with an imposed 15% multiplier, not a realistic options-implied variance measure. Model rankings and implied/realised spreads reflect these simulator choices, not evidence about market data."
+  },
   "snapshots": {
     "20240101T000000Z": {
       "snapshot_id": "20240101T000000Z",

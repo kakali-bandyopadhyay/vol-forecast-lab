@@ -5,3 +5,7 @@
 *.parquet binary
 # Fixtures are byte copies of snapshot files (hashes in the docs manifest): never convert line endings
 fixtures/fomc/** -text
+# Hash-gated synthetic fixture and demo artifact bytes must survive checkout unchanged
+fixtures/synthetic/** -text
+hf_space/data/** -text
+hf_space/approved.sha256 -text
