@@ -48,15 +48,30 @@ def _file_map(root: Path) -> dict[str, bytes]:
     return {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()}
 
 
-def test_generator_is_byte_identical_and_manifest_hashes_match(tmp_path: Path) -> None:
-    """A second run in a temp directory yields the same files and valid source digests."""
-    first = tmp_path / "first"
-    second = tmp_path / "second"
-    _run_generator(first)
-    _run_generator(second)
-    assert _file_map(first) == _file_map(second)
+def test_generator_matches_committed_inputs_and_manifest_hashes(tmp_path: Path) -> None:
+    """Regenerated input bytes match; environment metadata is compared when compatible."""
+    generated = tmp_path / "generated"
+    _run_generator(generated)
+    committed = REPO_ROOT / "fixtures" / "synthetic" / "data"
 
-    manifest_path = first / "snapshots" / SNAPSHOT_ID / "manifest.json"
+    generated_files = _file_map(generated)
+    committed_files = _file_map(committed)
+    manifest_relpaths = {
+        "snapshot_manifest.json",
+        f"snapshots/{SNAPSHOT_ID}/manifest.json",
+    }
+    generated_inputs = {name: data for name, data in generated_files.items() if name not in manifest_relpaths}
+    committed_inputs = {name: data for name, data in committed_files.items() if name not in manifest_relpaths}
+    assert generated_inputs == committed_inputs
+
+    generated_root = json.loads((generated / "snapshot_manifest.json").read_text(encoding="utf-8"))
+    committed_root = json.loads((committed / "snapshot_manifest.json").read_text(encoding="utf-8"))
+    generated_packages = generated_root["snapshots"][SNAPSHOT_ID]["package_versions"]
+    committed_packages = committed_root["snapshots"][SNAPSHOT_ID]["package_versions"]
+    if generated_packages == committed_packages:
+        assert generated_files == committed_files
+
+    manifest_path = generated / "snapshots" / SNAPSHOT_ID / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     for source in manifest["sources"].values():
         for entry in source["files"]:

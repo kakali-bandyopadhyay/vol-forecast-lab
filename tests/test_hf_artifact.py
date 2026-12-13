@@ -3,12 +3,28 @@
 from __future__ import annotations
 
 import subprocess
+import hashlib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
+def _inside_git_worktree() -> bool:
+    result = subprocess.run(
+        ["git", "rev-parse", "--is-inside-work-tree"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.returncode == 0 and result.stdout.strip() == "true"
+
+
 def test_hashed_fixture_and_space_data_paths_disable_text_normalization() -> None:
+    if not _inside_git_worktree():
+        import pytest
+
+        pytest.skip("Git attributes can only be checked inside a Git work tree")
     paths = (
         "fixtures/synthetic/data/snapshot_manifest.json",
         "hf_space/data/manifest.json",
@@ -26,7 +42,11 @@ def test_hashed_fixture_and_space_data_paths_disable_text_normalization() -> Non
         assert f"{path}: text: unset" in result.stdout
 
 
-def test_unapproved_space_data_remains_git_ignored_until_adr_acceptance() -> None:
+def test_space_data_is_ignored_or_matches_approved_hashes() -> None:
+    if not _inside_git_worktree():
+        import pytest
+
+        pytest.skip("artifact publication gate requires a Git work tree")
     result = subprocess.run(
         ["git", "check-ignore", "--no-index", "hf_space/data/forecasts.parquet"],
         cwd=REPO_ROOT,
@@ -35,5 +55,34 @@ def test_unapproved_space_data_remains_git_ignored_until_adr_acceptance() -> Non
         check=False,
     )
 
-    assert result.returncode == 0
-    assert "hf_space/data/forecasts.parquet" in result.stdout
+    data_dir = REPO_ROOT / "hf_space" / "data"
+    approval_file = REPO_ROOT / "hf_space" / "approved.sha256"
+    if result.returncode == 0:
+        assert "hf_space/data/forecasts.parquet" in result.stdout
+        approval_ignored = subprocess.run(
+            ["git", "check-ignore", "--no-index", "hf_space/approved.sha256"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert approval_ignored.returncode == 0
+        assert not data_dir.exists() or not any(data_dir.iterdir())
+        assert not approval_file.exists()
+        return
+
+    # After ADR acceptance, the ignore gate is removed and committed artifact files
+    # must all be present in the repo-side SHA-256 approval list.
+    assert data_dir.is_dir()
+    assert approval_file.is_file()
+    approved = {}
+    for line in approval_file.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        digest, relative_path = line.split(None, 1)
+        approved[relative_path.lstrip("* ")] = digest.lower()
+    actual_files = {path.relative_to(REPO_ROOT).as_posix(): path for path in data_dir.rglob("*") if path.is_file()}
+    assert actual_files
+    assert set(actual_files) == set(approved)
+    for relative_path, path in actual_files.items():
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == approved[relative_path]

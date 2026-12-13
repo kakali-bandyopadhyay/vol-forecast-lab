@@ -77,6 +77,8 @@ The checked-in fixture contains input SPY/VIX-shaped CSVs and manifests, but no 
 
 The fixture's data-generating process (DGP) answers part of the featured research question by construction. `scripts/make_synthetic_fixture.py` simulates returns from a GARCH(1,1) volatility process with parameters `omega=2e-6`, `alpha=0.08`, and `beta=0.90`. Its synthetic VIX close is `max(9, 100 * sqrt(252 * sigma2_t) * 1.15 + Normal(0, 0.5))`: a noisy, scaled observation of latent variance with an imposed 15% multiplier, not a realistic options-implied variance measure. This DGP structurally favors M3's model class and supplies M2 with a proxy for the latent state; any model ranking or implied/realised spread shown by the demo reflects those simulator choices, not evidence about real markets. Keep this explanation visible in the UI. The fixture manifest must carry the generator version, seed, parameters, formulas, and interpretation so this disclosure is sourced from committed metadata.
 
+The root `fixtures/synthetic/data/snapshot_manifest.json` is authoritative for generator version, seed, DGP and classification metadata. The nested snapshot manifest records source files and the package versions used when the fixture was generated. Any change to the generator's output requires a `GENERATOR_VERSION` bump and re-hashing the fixture. The artifact builder consumes and copies the committed fixture; it does not regenerate or mutate it.
+
 Add `scripts/build_hf_artifact.py` as a separate, additive entry point. It loads the synthetic fixture in an isolated temporary repo/panel context (following the temp-copy pattern in `scripts/smoke_run.py`) and uses the shared low-level research functions directly: `volab.models.har`, `volab.models.garch`, `volab.models.mlp`, `volab.models.apply_floor`, `volab.models.to_total`, `volab.models.baselines`, `volab.splits`, `volab.losses`, and the existing panel-building/target code. It must not call the real-data-bound `run_eval.py`.
 
 - Recompute the panel from the fixture. Derive the test folds, forecast counts, and complete-origin list from the panel and splitter output; do not copy `EXPECTED_FOLDS` or `EXPECTED_FORECASTS` into the new builder.
@@ -87,15 +89,27 @@ Add `scripts/build_hf_artifact.py` as a separate, additive entry point. It loads
 - Compute every per-date loss with `volab.losses` from the published forecast table. M4 is generated separately from `results/losses.parquet`; it must not be assumed to exist there.
 - Provide `--verify-real-parity` as a local-only check. Compare M0–M3 mean QLIKE to `results/losses.parquet` at absolute tolerance `1e-12`. For M4, compare the shared selection helper's result on real validation scores with `results/mlp_select_manifest.json`'s `config_id` and score, then use that selected config for a small fixed spot-check against `results/mlp_forecasts.parquet`. Do not rerun the 18-config selection and full M4 test fit for this parity check. Skip when private ignored files are absent; never copy real results into `hf_space/`.
 
+The only supported artifact-generation environment is the pinned `linux/amd64` container below. It uses a fully pinned, hash-locked `requirements-hf-build.lock` to install the builder dependencies. Run from the repository root in PowerShell:
+
+```powershell
+docker run --rm --platform linux/amd64 `
+  --mount "type=bind,source=$((Get-Location).Path),target=/workspace" `
+  --workdir /workspace `
+  python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 `
+  sh -lc "python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r requirements-hf-build.lock && python scripts/build_hf_artifact.py --output-dir hf_space/data"
+```
+
+The artifact manifest's `package_versions` records the versions inside this container. A non-container run may be used only as a diagnostic: compare numerical values to the container output within `1e-9`; do not use its files as the reviewed or published artifact.
+
 ### 5.1 Published artifact files
 
-After ADR 0013 is accepted, commit generated artifacts under `hf_space/data/` so the exact payload is reviewable in a PR. Until acceptance, `.gitignore` must ignore the entire `hf_space/data/` path so a broad `git add hf_space` cannot publish a series prematurely.
+After ADR 0013 is accepted, commit generated artifacts under `hf_space/data/` and their repo-side hash approval file so the exact payload is reviewable in a PR. Until acceptance, `.gitignore` must ignore both `hf_space/data/` and `hf_space/approved.sha256` so a broad `git add hf_space` cannot stage artifact material prematurely.
 
 - `forecasts.parquet`: projection of the study forecast schema: `date`, `model`, `realised_30d`, `raw_30d`, `floored_30d`, `floored`; add `model_label` for display. Do not include `snapshot_id`. The 30-day horizon is a manifest-level constant, not a row field.
 - `m4_seeds.parquet`: `date`, `seed_0`, `seed_1`, `seed_2`, and `seed_mean`, all at the same scale/units as M4's forecast table. The sidecar avoids null seed columns on M0–M3 rows. The UI computes and displays the per-date seed min–max spread.
 - `losses.parquet`: `model`, `date`, `qlike`, `squared_error`, and `model_label`; no `snapshot_id`. Compute both losses with `volab.losses` from `forecasts.parquet`: QLIKE against `floored_30d`, squared error against `raw_30d`.
-- `manifest.json`: integer `schema_version: 1`; decoded Unicode `data_classification` copied exactly from the fixture root manifest; fixture ID; fixture input hashes; generator name/version/seed and DGP summary copied from that manifest; full `source_commit` SHA of the already committed builder/model code; model/fold configuration; `horizon_days: 30`; synthetic training-window `F_min` rule; exact forecast-origin range/count; Python and dependency versions; and a list of hashes for all three data tables. No real snapshot ID or real-data-derived model selection/configuration is permitted. Generate the artifact only after the builder code is committed, so the source commit is a real, reviewable commit and is not self-referential.
-- `hf_space/approved.sha256`: repo-side reviewed hashes for each data table and `manifest.json`. Keep this checksum file out of the Space payload; the Space cannot verify it. Generate and review it with the artifact PR.
+- `manifest.json`: integer `schema_version: 1`; decoded Unicode `data_classification` copied exactly from the authoritative fixture root manifest; fixture ID; fixture input hashes; generator name/version/seed and DGP summary copied from that manifest; full `source_commit` SHA of the already committed builder/model code; model/fold configuration; `horizon_days: 30`; synthetic training-window `F_min` rule; exact forecast-origin range/count; Python and dependency versions from the pinned container; and a list of hashes for all three data tables. No real snapshot ID or real-data-derived model selection/configuration is permitted. Generate the artifact only after the builder code is committed, so the source commit is a real, reviewable commit and is not self-referential.
+- `hf_space/approved.sha256`: repo-side reviewed SHA-256 hashes for each data table and `manifest.json`, in standard `sha256sum` format with paths relative to the repository root. Keep this checksum file out of the Space payload; the Space cannot verify it. Generate and review it with the artifact PR.
 
 Set `schema_version` to integer 1. The app accepts schema 1 only and fails closed for any other value. Sort rows by model then date, normalize timestamps/float serialization, use the pinned builder environment, and write Parquet with a fixed engine/options so artifact hashes are reproducible. The generator/DGP fields are required UI content, not optional metadata.
 
@@ -124,7 +138,7 @@ flowchart LR
   I --> J[External portfolio embed + always-visible fallback link]
 ```
 
-- **Builder:** `scripts/build_hf_artifact.py`, offline synthetic mode plus local-only real-parity mode.
+- **Builder:** `scripts/build_hf_artifact.py`, offline synthetic mode plus local-only real-parity mode. Synthetic mode copies the checked-in fixture into its isolated working context and never calls `make_synthetic_fixture.py`.
 - **Space source:** `hf_space/README.md`, `hf_space/app.py`, `hf_space/requirements.txt`, `hf_space/LICENSE`, `hf_space/data/*`, and explicit repo-side release allowlist. Checksums stay in `hf_space/approved.sha256`, outside the Space payload. Do not install repository-wide `requirements.txt` in the Space.
 - **CI:** add artifact rebuild/hash verification and unit tests to `.github/workflows/ci.yml`, extending its synthetic fixture/temp-copy approach. Publication is a separate manually dispatched workflow and is blocked unless tests, hash validation, payload file-set validation, and ADR 0013 acceptance have passed.
 - **Portfolio integration:** update the external portfolio repo's root `index.html` to embed the Space and show its direct URL. The direct link is always visible, so it remains usable while the iframe is loading, sleeping, or unavailable. Add a `noscript` link and a short cold-start note.
@@ -157,7 +171,7 @@ Pin runtime dependencies in `hf_space/requirements.txt` to the repo-reviewed com
 
 `cpu-basic` is the suggested target, not an automatic hardware assignment. Confirm the account's available Space hardware/plan before launch. Public Spaces expose source and app; the selected public Space and its data are intentionally synthetic. Configure a fine-grained write token scoped only to the proposed Space as a GitHub secret. Pin the reviewed `huggingface/hub-sync` action by commit SHA; sync the validated staging directory (not the whole source repo). Initial deployment is manual via `workflow_dispatch`, after CI passes and the approved artifact is committed.
 
-The artifact build environment must use `python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64` on `linux/amd64`, plus exact project dependencies. In that pinned image, artifact generation must be byte-identical. If run in another supported environment, numeric values must agree within `1e-9`; the Space itself is runtime-only and never rebuilds the forecast artifact.
+The artifact build environment must use `python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64` on `linux/amd64`, plus the hash-locked dependencies in `requirements-hf-build.lock`. It is the only environment that may generate an artifact for review or publication. In that pinned image, artifact generation must be byte-identical. Other environments are diagnostic only and must agree numerically within `1e-9`; the Space itself is runtime-only and never rebuilds the forecast artifact.
 
 For Gradio, enable a bounded queue with per-handler concurrency 1 and maximum queue size 16, `debug=False`, and no file upload components. Inputs are enums/date selections from the committed dataset only. Review Gradio/Hugging Face analytics defaults before launch and disable any optional telemetry not needed for the demo.
 
@@ -177,7 +191,7 @@ For Gradio, enable a bounded queue with per-handler concurrency 1 and maximum qu
 1. Synthetic artifact generation reads only the checked-in fixture and pinned code; no network calls or credentials are required. The artifact includes generator version, seed, DGP parameters/formulas, and the simulator caveat.
 2. Rebuild in the pinned `linux/amd64` CI image is byte-identical to committed artifact hashes; supported alternate environments remain within `1e-9` numeric tolerance. Git attributes preserve fixture and artifact bytes across checkout.
 3. A local-only parity check compares M0–M3 mean QLIKE to real `results/losses.parquet` at `1e-12`. For M4 it compares shared selection helper config ID/score to the real selection manifest and spot-checks fixed dates against real MLP forecasts. Skip without local private files; never write real data to the Space directory.
-4. `volab.models.mlp.select_config` reproduces the committed local MLP selection ID and score. The extraction leaves research outputs and manifests unchanged.
+4. `volab.models.mlp.select_config` reproduces the committed local MLP selection ID and score. The extraction leaves research output values and every field in `results/mlp_select_manifest.json` unchanged except `code_commit`.
 5. The artifact schema preserves `realised_30d`, `raw_30d`, `floored_30d`, and `floored`; M4 seed mean/spread are in a sidecar; horizon and exact synthetic classification are in the manifest.
 6. Publication fails on any non-allowlisted payload file, hash mismatch, real snapshot ID/source URL, protected path, credential, or real-derived metadata/value. `approved.sha256` remains repo-side.
 7. Incomplete target origins are absent. The manifest records the exact date range and count; the UI shows no origin beyond that range and states the complete-origin count.
@@ -201,17 +215,17 @@ Add these tests as part of implementation; they are proposed test targets, not y
 - `tests/test_hf_artifact.py`: schema version, correct columns and floor flag, complete target dates, fixture classification/hash, deterministic build, M4 mean and seed-spread construction, fixed artifact hashes, Git attributes and `.gitignore` gate, and cross-environment numerical tolerance where practical.
 - `tests/test_hf_app.py`: single-origin lookup, unsupported date/model empty state, QLIKE uses floored forecasts, squared error uses raw forecasts, M4 seed spread, no incomplete target, fixed comparison-window labels, metric direction/caption, disclaimer present in every tab and result view, chart labels/alt text, and no winner highlight.
 - `tests/test_hf_publication.py`: exact file-set allowlist, approved SHA validation, real IDs and source URLs parsed from `data/snapshot_manifest.json`, forbidden paths/files/credentials/columns, exact fixture classification and input hashes, and rejection of a mutated/extra payload file.
-- `tests/test_hf_real_parity.py`: local-only, skip when ignored real panel/results are missing; otherwise compare M0–M3 mean QLIKE to `results/losses.parquet` at `1e-12` and M4 from `results/mlp_forecasts.parquet`.
+- `tests/test_hf_real_parity.py`: local-only, skip when ignored real panel/results are missing; otherwise compare M0–M3 mean QLIKE to `results/losses.parquet` at `1e-12`, compare M4's selected config ID/score to `results/mlp_select_manifest.json`, and spot-check fixed dates against `results/mlp_forecasts.parquet`.
 - Portfolio repository check/manual QA: 360 px layout, successful iframe, sleeping/unreachable fallback, keyboard focus, notice visibility, and `noscript` link.
 
 CI extends the existing two-version Python test job and `smoke_run.py` fixture isolation pattern. Heavy synthetic MLP artifact generation can run in a dedicated pinned builder container job. The separate publish workflow depends on successful CI and runs artifact/hash/payload verification before upload. Do not put real local parity data into CI artifacts or logs.
 
 ## 11. Rollout and approval gates
 
-1. Implement the behavior-preserving MLP selection helper extraction, fixture DGP metadata, builder, packaging, and tests. Keep `hf_space/data/` ignored in `.gitignore`.
-2. Generate artifacts locally from the committed builder code while the output path remains ignored. Verify fixture hashes, schema, dates/count, DGP disclosure, M0–M3 real parity, M4 config ID/score and fixed-date spot checks, exact source commit, and the complete staging file set. Do not add the generated files to Git.
+1. Implement the behavior-preserving MLP selection helper extraction, fixture DGP metadata, builder, hash-locked build requirements, packaging, and tests. Keep both `hf_space/data/` and `hf_space/approved.sha256` ignored in `.gitignore`.
+2. From the repository root, run the exact PowerShell `docker run` command in §5.0 after the builder code is committed. The pinned container is the only artifact-generating environment; verify fixture hashes, schema, dates/count, DGP disclosure, M0–M3 real parity, M4 config ID/score and fixed-date spot checks, exact source commit, and the complete staging file set. Do not add the generated files to Git.
 3. Review the local artifact and evidence, then accept ADR 0013. The artifact review is the acceptance evidence; the ADR must be accepted before the first public Git commit of forecast series.
-4. After acceptance, remove the temporary `.gitignore` rule, commit `hf_space/data/` and repo-side `approved.sha256` in a separately reviewed artifact change. The publish workflow rebuilds and verifies these committed files; it never publishes a newly generated, unreviewed artifact.
+4. After acceptance, remove both temporary `.gitignore` rules, update the two-state ignore-or-approved-hashes gate test, and commit `hf_space/data/` and repo-side `approved.sha256` in a separately reviewed artifact change. The publish workflow rebuilds in the pinned container and verifies these committed files; it never publishes a newly generated, unreviewed artifact.
 5. Run CI and review the staged Space file list, pinned runtime values, release allowlist, and takedown runbook.
 6. Create the public Space, set the reviewed config/dependencies, choose available CPU hardware, and configure the fine-grained token secret.
 7. Manually dispatch sync. Verify the Space repository/history and live app, including the disclaimer, simulator caveat, exact synthetic provenance, and absence of real values.
