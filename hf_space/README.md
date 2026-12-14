@@ -8,7 +8,6 @@ sdk_version: 6.33.0
 python_version: "3.12"
 app_file: app.py
 license: mit
-suggested_hardware: cpu-basic
 pinned: true
 startup_duration_timeout: 10m
 short_description: Synthetic M0–M4 variance forecasting demo
@@ -23,5 +22,7 @@ This read-only demo explores precomputed forecasts from the repository's synthet
 > Generator: GARCH(1,1). VIX is a noisy, scaled observation of latent variance. Rankings reflect this simulator, not market evidence.
 
 Choose one saved forecast origin or compare the five model series over the fixed synthetic test window. Each origin compares a forecast made at date *t* with variance realised over the next 30 calendar days. QLIKE uses floored forecasts; squared error uses raw forecasts. Window means are descriptive only.
+
+Interactive callbacks run on ZeroGPU to support this account's available Space hardware. The callbacks only read and chart saved artifacts; they do not run model fitting or GPU computations. Each interaction may use ZeroGPU quota and take longer while a GPU is allocated.
 
 The forecast tables are generated from the checked-in synthetic fixture using the model code and loss definitions in this repository. The complete source commit, fixture hashes, generator details, and output hashes are shown in the app's provenance section.

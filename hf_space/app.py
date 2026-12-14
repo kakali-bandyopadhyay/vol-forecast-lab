@@ -203,6 +203,7 @@ def comparison_view(data: dict) -> tuple[str, str]:
 
 def build_app(data_dir: Path = DATA_DIR):
     import gradio as gr
+    import spaces
 
     data = load_artifact(data_dir)
     origins = sorted(data["forecasts"]["date"].dt.strftime("%Y-%m-%d").unique().tolist())
@@ -214,8 +215,13 @@ def build_app(data_dir: Path = DATA_DIR):
     .comparison-table{border-collapse:collapse;width:100%;font-size:.94rem}
     .comparison-table th,.comparison-table td{border-bottom:1px solid #dbe3ee;text-align:left;padding:8px}
     """
+    @spaces.GPU
     def lookup_from_controls(date: str | None, model_name: str | None):
         return lookup_view(data, date, model_name)
+
+    @spaces.GPU
+    def comparison_on_load():
+        return comparison_view(data)
 
     with gr.Blocks(title="Forecast Lab — synthetic demo", css=css, analytics_enabled=False) as demo:
         gr.Markdown("# Forecast Lab — interactive demo")
@@ -232,10 +238,10 @@ def build_app(data_dir: Path = DATA_DIR):
                 as_of.change(lookup_from_controls, [as_of, model], [notice, detail, single])
                 model.change(lookup_from_controls, [as_of, model], [notice, detail, single])
                 demo.load(lookup_from_controls, [as_of, model], [notice, detail, single])
-            with gr.Tab("Model comparison"):
+            with gr.Tab("Model comparison") as comparison_tab:
                 compare_notice = gr.HTML(_notice_html())
                 comparison = gr.HTML()
-                demo.load(lambda: comparison_view(data), [], [compare_notice, comparison])
+                comparison_tab.select(comparison_on_load, [], [compare_notice, comparison])
             with gr.Tab("Provenance"):
                 provenance_notice = gr.HTML(_notice_html())
                 manifest = data["manifest"]

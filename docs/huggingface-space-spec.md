@@ -229,7 +229,6 @@ sdk_version: "6.33.0"
 python_version: "3.12"
 app_file: app.py
 license: mit
-suggested_hardware: cpu-basic
 pinned: true
 startup_duration_timeout: 10m
 short_description: Synthetic 30-day volatility demo.
@@ -237,7 +236,7 @@ short_description: Synthetic 30-day volatility demo.
 
 Pin runtime dependencies in `hf_space/requirements.txt` to the repo-reviewed compatible versions: `gradio==6.33.0`, `pandas==3.1.1`, `pyarrow==26.0.1`, and `matplotlib==3.11.2`. Use `app_file: app.py`; launch on `0.0.0.0:7860`. Do not install `torch`, `arch`, `mlflow`, FastAPI, or the full project requirements in the Space. Its app only reads and charts committed Parquet artifacts; all fitting happens in the build environment.
 
-`cpu-basic` is the suggested target, not an automatic hardware assignment. Confirm the account's available Space hardware/plan before launch. Public Spaces expose source and app; the selected public Space and its data are intentionally synthetic. Configure a fine-grained write token scoped only to the proposed Space as a GitHub secret. Pin the reviewed `huggingface/hub-sync` action by commit SHA; sync the validated staging directory (not the whole source repo). Initial deployment is manual via `workflow_dispatch`, after CI passes and the approved artifact is committed.
+The selected runtime hardware is ZeroGPU (`zero-a10g`) because CPU Basic requires a PRO subscription for Gradio Spaces on this account. The runtime app decorates every Gradio event handler with `@spaces.GPU`; callbacks only read and chart precomputed artifacts, so they use ZeroGPU allocation without performing GPU model computation. Each interaction can consume ZeroGPU quota and add allocation latency. The README omits `suggested_hardware` because that field does not assign runtime hardware. Public Spaces expose source and app; the selected public Space and its data are intentionally synthetic. Configure a fine-grained write token scoped only to the proposed Space as a GitHub secret. Pin the reviewed `huggingface/hub-sync` action by commit SHA; sync the validated staging directory (not the whole source repo). Initial deployment is manual via `workflow_dispatch`, after CI passes and the approved artifact is committed.
 
 The artifact build environment must use `python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64` on `linux/amd64`, plus the hash-locked dependencies in `requirements-hf-build.lock`. It is the only environment that may generate an artifact for review or publication. CPU dispatch can still vary between hosts running this image, so CI compares forecast and M4 seed values within absolute tolerance `1e-9`; it requires exact schemas, dates, labels, model selection, and provenance. Each payload's QLIKE and squared-error values must match `volab.losses` recomputed from that payload's own forecast rows within `1e-12`, because QLIKE magnifies tiny forecast differences across hosts. The committed payload remains byte-pinned by `approved.sha256`. The Space itself is runtime-only and never rebuilds the forecast artifact.
 
