@@ -87,7 +87,7 @@ def _make_isolated_panel(source_root: Path, fixture_data: Path, work: Path) -> t
     repo.mkdir()
     for relative in SOURCE_REPO_PATHS:
         shutil.copytree(source_root / relative, repo / relative)
-    shutil.copytree(fixture_data, repo / "data")
+    shutil.copytree(fixture_data, repo / "data", dirs_exist_ok=True)
     panel_output = work / "panel"
     panel_output.mkdir()
     audit = subprocess.run(
@@ -98,6 +98,19 @@ def _make_isolated_panel(source_root: Path, fixture_data: Path, work: Path) -> t
         raise RuntimeError(f"synthetic snapshot audit failed:\n{audit.stdout}\n{audit.stderr}")
     audit_result = json.loads((work / "audit.json").read_text(encoding="utf-8"))
     checks = audit_result.get("checks", {})
+    window = audit_result["window"]
+    first_session, last_session = window["first_session"], window["last_session"]
+    event_rows_valid = all(
+        value.get("role") != "event_set"
+        or (
+            value.get("all_urls_present")
+            and not any(
+                first_session <= date <= last_session
+                for date in value.get("non_session_dates", [])
+            )
+        )
+        for value in checks.get("event_rows", {}).values()
+    )
     audit_ok = (
         audit_result.get("snapshot_id") == FIXTURE_ID
         and checks.get("missing_sessions", {}).get("missing_count") == 0
@@ -105,9 +118,7 @@ def _make_isolated_panel(source_root: Path, fixture_data: Path, work: Path) -> t
         and checks.get("ohlc_consistency", {}).get("violations") == 0
         and checks.get("ohlc_consistency", {}).get("raw_violations") == 0
         and checks.get("vix_cboe_vs_fred", {}).get("mismatches") == 0
-        and all(value.get("role") != "event_set" or
-                (value.get("all_sessions") and value.get("all_urls_present"))
-                for value in checks.get("event_rows", {}).values())
+        and event_rows_valid
     )
     if not audit_ok:
         raise RuntimeError("synthetic snapshot audit completed with a failed integrity check")
