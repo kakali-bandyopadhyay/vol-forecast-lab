@@ -118,12 +118,12 @@ pillow==13.0.0
     #   matplotlib
 pyarrow==26.0.1
     # via -r runtime.in
-pydantic==2.14.4
+pydantic==2.12.5
     # via
     #   fastapi
     #   gradio
     #   typer
-pydantic-core==2.50.5
+pydantic-core==2.41.5
     # via pydantic
 pydub==0.25.1
     # via gradio
