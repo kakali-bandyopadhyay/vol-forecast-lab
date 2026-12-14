@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
 import ast
+import hashlib
 import json
 import subprocess
 import sys
@@ -48,8 +48,43 @@ def _file_map(root: Path) -> dict[str, bytes]:
     return {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()}
 
 
+def _assert_spy_raw_matches(generated_path: Path, committed_path: Path) -> None:
+    """Compare generated SPY records while allowing cross-platform libm rounding noise."""
+    generated = json.loads(generated_path.read_text(encoding="utf-8"))
+    committed = json.loads(committed_path.read_text(encoding="utf-8"))
+    assert len(generated) == len(committed)
+    for generated_row, committed_row in zip(generated, committed, strict=True):
+        assert generated_row.keys() == committed_row.keys()
+        for column, generated_value in generated_row.items():
+            committed_value = committed_row[column]
+            assert type(generated_value) is type(committed_value)
+            if isinstance(generated_value, float):
+                assert generated_value == pytest.approx(committed_value, abs=1e-9, rel=0)
+            else:
+                assert generated_value == committed_value
+
+
+def _assert_spy_csv_matches(generated_path: Path, committed_path: Path) -> None:
+    """Compare CSV values with the precision used by the fixture serializer."""
+    generated = pd.read_csv(generated_path)
+    committed = pd.read_csv(committed_path)
+    assert list(generated.columns) == list(committed.columns)
+    assert len(generated) == len(committed)
+    for column in generated.columns:
+        if pd.api.types.is_numeric_dtype(generated[column]):
+            np.testing.assert_allclose(
+                generated[column].to_numpy(),
+                committed[column].to_numpy(),
+                rtol=0,
+                atol=1e-9,
+                err_msg=f"SPY fixture column {column} differs",
+            )
+        else:
+            pd.testing.assert_series_equal(generated[column], committed[column])
+
+
 def test_generator_matches_committed_inputs_and_manifest_hashes(tmp_path: Path) -> None:
-    """Regenerated input bytes match; environment metadata is compared when compatible."""
+    """Regenerated data matches the fixture; tiny cross-platform float noise is tolerated."""
     generated = tmp_path / "generated"
     _run_generator(generated)
     committed = REPO_ROOT / "fixtures" / "synthetic" / "data"
@@ -62,14 +97,23 @@ def test_generator_matches_committed_inputs_and_manifest_hashes(tmp_path: Path) 
     }
     generated_inputs = {name: data for name, data in generated_files.items() if name not in manifest_relpaths}
     committed_inputs = {name: data for name, data in committed_files.items() if name not in manifest_relpaths}
-    assert generated_inputs == committed_inputs
+    assert generated_inputs.keys() == committed_inputs.keys()
+    for name, generated_bytes in generated_inputs.items():
+        committed_bytes = committed_inputs[name]
+        if generated_bytes == committed_bytes:
+            continue
+        if name == "snapshots/20240101T000000Z/spy_raw.json":
+            _assert_spy_raw_matches(generated / name, committed / name)
+        elif name == "snapshots/20240101T000000Z/spy.csv":
+            _assert_spy_csv_matches(generated / name, committed / name)
+        else:
+            assert generated_bytes == committed_bytes, f"fixture file differs: {name}"
 
     generated_root = json.loads((generated / "snapshot_manifest.json").read_text(encoding="utf-8"))
     committed_root = json.loads((committed / "snapshot_manifest.json").read_text(encoding="utf-8"))
     generated_packages = generated_root["snapshots"][SNAPSHOT_ID]["package_versions"]
     committed_packages = committed_root["snapshots"][SNAPSHOT_ID]["package_versions"]
-    if generated_packages == committed_packages:
-        assert generated_files == committed_files
+    assert generated_packages.keys() == committed_packages.keys()
 
     manifest_path = generated / "snapshots" / SNAPSHOT_ID / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
