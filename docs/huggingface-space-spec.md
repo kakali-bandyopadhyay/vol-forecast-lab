@@ -91,22 +91,43 @@ Add `scripts/build_hf_artifact.py` as a separate, additive entry point. It loads
 
 The only supported artifact-generation environment is the pinned `linux/amd64` container below. Step 1 must create `requirements-hf-build.lock` with fully pinned package versions and hashes; do not run the container build until that lock file exists. The lock file itself must contain `--index-url https://download.pytorch.org/whl/cpu` and `--extra-index-url https://pypi.org/simple`; pin `torch==2.15.0+cpu` and include the hash for the CPython 3.12 Linux x86_64 CPU wheel, not a default CUDA wheel hash. The builder requires `SOURCE_COMMIT`, rejects a missing or non-40-character lowercase hexadecimal value, and never falls back to `unknown`. The host command derives the value from `git rev-parse HEAD` and checks its format before starting Docker; the container does not need Git and must not install it.
 
-Set `OMP_NUM_THREADS=1`, `MKL_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`, and `PYTHONHASHSEED=0` inside the container. The artifact builder also calls `torch.set_num_threads(1)` before fitting. These fixed settings reduce cross-machine numerical variation. Before a local artifact generation, both command forms fail if `src/`, `scripts/`, `fixtures/`, `requirements-hf-build.lock`, or `.gitattributes` have staged, unstaged, or untracked changes; the recorded commit must describe the exact inputs being mounted. Use either equivalent command form from the repository root.
+Set `OMP_NUM_THREADS=1`, `MKL_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`, and `PYTHONHASHSEED=0` inside the container. The artifact builder also calls `torch.set_num_threads(1)` before fitting. These fixed settings reduce cross-machine numerical variation. Before local artifact generation, both command forms require the lock file and fail if `src/`, `scripts/`, `fixtures/`, `requirements-hf-build.lock`, `.gitattributes`, or `docker/hf-artifact.Dockerfile` have staged, unstaged, or untracked changes. They create a fresh source archive from an explicit path allowlist: `src/`, `scripts/`, `fixtures/synthetic/`, the build lock, `.gitattributes`, and the artifact Dockerfile. They do not archive the whole repository: this repository tracks unrelated files under `data/` and `results/`, which must stay outside the build context along with `.env` and `mlruns/`. The same path allowlist is used by CI, so local generation uses the same committed inputs. Retain the dirty-input check for a clear failure before creating the archive. Use either command form from the repository root.
+
+Step 1 adds `docker/hf-artifact.Dockerfile`. It uses the pinned base image digest, copies only `requirements-hf-build.lock`, creates `/opt/hf-build-venv`, and installs the lock with `--require-hashes`. It does not copy source files or other repository paths into the image. Building this derived image is the only network-enabled stage; the later container run uses `--network none` and mounts the path-limited source archive.
 
 PowerShell (for Docker Desktop on Windows):
 
 ```powershell
 $sourceCommit = "$(git rev-parse HEAD 2>$null)".Trim()
 if ($LASTEXITCODE -ne 0 -or $sourceCommit -notmatch '^[0-9a-f]{40}$') { throw 'Could not resolve a full HEAD commit SHA' }
-$dirtyInputs = git status --porcelain -- src scripts fixtures requirements-hf-build.lock .gitattributes
+if (-not (Test-Path -LiteralPath 'requirements-hf-build.lock')) { throw 'Missing requirements-hf-build.lock; create the pinned build lock first' }
+$dirtyInputs = git status --porcelain -- src scripts fixtures requirements-hf-build.lock .gitattributes docker/hf-artifact.Dockerfile
 if ($LASTEXITCODE -ne 0 -or -not [string]::IsNullOrWhiteSpace(($dirtyInputs -join "`n"))) { throw 'Uncommitted builder inputs; commit or discard them before generation' }
-docker run --rm --platform linux/amd64 `
-  --mount "type=bind,source=$((Get-Location).Path),target=/workspace" `
+$tempRoot = Join-Path $env:TEMP "volab-hf-$([guid]::NewGuid().ToString('N'))"
+$buildTree = Join-Path $tempRoot 'source'
+New-Item -ItemType Directory -Path $buildTree -Force | Out-Null
+$archivePath = Join-Path $tempRoot 'source.tar'
+git archive --format=tar --output="$archivePath" $sourceCommit src scripts fixtures/synthetic requirements-hf-build.lock .gitattributes docker/hf-artifact.Dockerfile
+if ($LASTEXITCODE -ne 0) { throw 'Could not archive committed builder inputs' }
+tar -xf $archivePath -C $buildTree
+if ($LASTEXITCODE -ne 0) { throw 'Could not extract committed builder inputs' }
+docker build --platform linux/amd64 `
+  --file "$buildTree/docker/hf-artifact.Dockerfile" `
+  --tag "volab-hf-artifact:$sourceCommit" `
+  $buildTree
+if ($LASTEXITCODE -ne 0) { throw 'Could not build the hash-locked artifact image' }
+docker run --rm --network none --platform linux/amd64 `
+  --mount "type=bind,source=$buildTree,target=/workspace" `
   --workdir /workspace `
   -e "SOURCE_COMMIT=$sourceCommit" `
   -e OMP_NUM_THREADS=1 -e MKL_NUM_THREADS=1 -e OPENBLAS_NUM_THREADS=1 -e PYTHONHASHSEED=0 `
-  python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 `
-  sh -lc "python -m venv /tmp/hf-build-venv && /tmp/hf-build-venv/bin/python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r requirements-hf-build.lock && /tmp/hf-build-venv/bin/python scripts/build_hf_artifact.py --output-dir hf_space/data && sha256sum hf_space/data/forecasts.parquet hf_space/data/m4_seeds.parquet hf_space/data/losses.parquet hf_space/data/manifest.json > hf_space/approved.sha256"
+  "volab-hf-artifact:$sourceCommit" `
+  sh -lc "/opt/hf-build-venv/bin/python scripts/build_hf_artifact.py --output-dir hf_space/data && sha256sum hf_space/data/forecasts.parquet hf_space/data/m4_seeds.parquet hf_space/data/losses.parquet hf_space/data/manifest.json > hf_space/approved.sha256"
+if ($LASTEXITCODE -ne 0) { throw 'Offline artifact build failed' }
+New-Item -ItemType Directory -Path 'hf_space/data' -Force | Out-Null
+Copy-Item -Path "$buildTree/hf_space/data/*" -Destination 'hf_space/data' -Recurse -Force
+Copy-Item -LiteralPath "$buildTree/hf_space/approved.sha256" -Destination 'hf_space/approved.sha256' -Force
+Remove-Item -LiteralPath $tempRoot -Recurse -Force
 ```
 
 Bash (for Linux CI):
@@ -114,19 +135,32 @@ Bash (for Linux CI):
 ```bash
 source_commit="$(git rev-parse HEAD)" || exit 1
 [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]] || { echo "Could not resolve a full HEAD commit SHA" >&2; exit 1; }
-dirty_inputs="$(git status --porcelain -- src scripts fixtures requirements-hf-build.lock .gitattributes)" || exit 1
+[[ -f requirements-hf-build.lock ]] || { echo "Missing requirements-hf-build.lock; create the pinned build lock first" >&2; exit 1; }
+dirty_inputs="$(git status --porcelain -- src scripts fixtures requirements-hf-build.lock .gitattributes docker/hf-artifact.Dockerfile)" || exit 1
 [[ -z "$dirty_inputs" ]] || { echo "Uncommitted builder inputs; commit or discard them before generation" >&2; exit 1; }
-docker run --rm --platform linux/amd64 \
+build_root="$(mktemp -d)" || exit 1
+build_tree="$build_root/source"
+mkdir -p "$build_tree" || exit 1
+git archive "$source_commit" src scripts fixtures/synthetic requirements-hf-build.lock .gitattributes docker/hf-artifact.Dockerfile | tar -x -C "$build_tree" || { echo "Could not materialize committed builder inputs" >&2; exit 1; }
+docker build --platform linux/amd64 \
+  --file "$build_tree/docker/hf-artifact.Dockerfile" \
+  --tag "volab-hf-artifact:$source_commit" \
+  "$build_tree" || exit 1
+docker run --rm --network none --platform linux/amd64 \
   --user "$(id -u):$(id -g)" \
-  --mount "type=bind,source=$PWD,target=/workspace" \
+  --mount "type=bind,source=$build_tree,target=/workspace" \
   --workdir /workspace \
   -e "SOURCE_COMMIT=$source_commit" \
   -e OMP_NUM_THREADS=1 -e MKL_NUM_THREADS=1 -e OPENBLAS_NUM_THREADS=1 -e PYTHONHASHSEED=0 \
-  python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 \
-  sh -lc 'python -m venv /tmp/hf-build-venv && /tmp/hf-build-venv/bin/python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r requirements-hf-build.lock && /tmp/hf-build-venv/bin/python scripts/build_hf_artifact.py --output-dir hf_space/data && sha256sum hf_space/data/forecasts.parquet hf_space/data/m4_seeds.parquet hf_space/data/losses.parquet hf_space/data/manifest.json > hf_space/approved.sha256'
+  "volab-hf-artifact:$source_commit" \
+  sh -lc '/opt/hf-build-venv/bin/python scripts/build_hf_artifact.py --output-dir hf_space/data && sha256sum hf_space/data/forecasts.parquet hf_space/data/m4_seeds.parquet hf_space/data/losses.parquet hf_space/data/manifest.json > hf_space/approved.sha256' || exit 1
+mkdir -p hf_space/data || exit 1
+cp -a "$build_tree/hf_space/data/." hf_space/data/ || exit 1
+cp "$build_tree/hf_space/approved.sha256" hf_space/approved.sha256 || exit 1
+rm -rf -- "$build_root"
 ```
 
-The artifact builder itself makes no network requests and needs no credentials; the preceding hash-locked dependency installation is the only networked step. Linux container runs use the caller's UID/GID and install into `/tmp/hf-build-venv`, keeping mounted output files editable by the caller and keeping dependencies out of the source tree. The artifact manifest's `package_versions` records the versions inside this container. The build command writes candidate files to both ignored paths, `hf_space/data/` and `hf_space/approved.sha256`; neither is committed before ADR acceptance. A non-container run may be used only as a diagnostic: compare numerical values to the container output within `1e-9`; do not use its files as the reviewed or published artifact.
+The Docker build installs hash-locked dependencies into `/opt/hf-build-venv` in a derived image. The actual artifact-generation container runs with `--network none`, uses only the clean archive mount, and writes outputs as the Linux caller's UID/GID; it cannot read `.env`, licensed `data/`, private `results/`, or `mlruns/`. The artifact builder itself makes no network requests and needs no credentials; dependency installation during the derived-image build is the only networked step. The artifact manifest's `package_versions` records the versions inside this container. After the isolated run, the command copies candidate files to the two ignored paths, `hf_space/data/` and `hf_space/approved.sha256`, for review; neither is committed before ADR acceptance. The local real-parity check is a separate host-side, read-only validation and is not run inside the artifact-generation container. A non-container artifact build may be used only as a diagnostic; compare numeric values within `1e-9` and never use those files as the reviewed or published artifact.
 
 ### 5.1 Published artifact files
 
@@ -167,7 +201,7 @@ flowchart LR
 
 - **Builder:** `scripts/build_hf_artifact.py`, offline synthetic mode plus local-only real-parity mode. Synthetic mode copies the checked-in fixture into its isolated working context and never calls `make_synthetic_fixture.py`.
 - **Space source:** `hf_space/README.md`, `hf_space/app.py`, `hf_space/requirements.txt`, `hf_space/LICENSE`, `hf_space/data/*`, and explicit repo-side release allowlist. Checksums stay in `hf_space/approved.sha256`, outside the Space payload. Do not install repository-wide `requirements.txt` in the Space.
-- **CI:** add artifact rebuild/hash verification and unit tests to `.github/workflows/ci.yml`, extending its synthetic fixture/temp-copy approach. Since the artifact commit B follows the builder commit A, CI must rebuild from A, not current `HEAD` B: check out full Git history; first verify the committed artifact files against `hf_space/approved.sha256`; read `source_commit` from that verified manifest; require a 40-character lowercase hex SHA; verify it is an ancestor of `HEAD`; verify `scripts/build_hf_artifact.py` and `requirements-hf-build.lock` exist at that commit with `git cat-file -e`; then materialize only that source with `git archive "$recorded" | tar -x -C "$build_tree"`. Run the pinned builder with `SOURCE_COMMIT=$recorded`. Keep the approved checksum file from `HEAD` B outside the archive, compare it byte-for-byte with the generated checksum file, and run `sha256sum -c` against the rebuilt tables and manifest. This clean archive is the CI equivalent of the local dirty-input preflight; it contains only committed paths. Fail on any missing commit/object or hash mismatch. Publication is a separate manually dispatched workflow and is blocked unless tests, hash validation, payload file-set validation, and ADR 0013 acceptance have passed.
+- **CI:** add artifact rebuild/hash verification and unit tests to `.github/workflows/ci.yml`, extending its synthetic fixture/temp-copy approach. Since the artifact commit B follows the builder commit A, CI must rebuild from A, not current `HEAD` B: check out full Git history; first verify the committed artifact files against `hf_space/approved.sha256`; read `source_commit` from that verified manifest; require a 40-character lowercase hex SHA; verify it is an ancestor of `HEAD`; verify `scripts/build_hf_artifact.py`, `requirements-hf-build.lock`, and `docker/hf-artifact.Dockerfile` exist at that commit with `git cat-file -e`; then materialize only the explicit build paths (`src/`, `scripts/`, `fixtures/synthetic/`, the lock, `.gitattributes`, and the Dockerfile) with `git archive`. Build the dependency image from that clean context and run the builder with `--network none` and `SOURCE_COMMIT=$recorded`. Keep the approved checksum file from `HEAD` B outside the archive, compare it byte-for-byte with the generated checksum file, and run `sha256sum -c` against the rebuilt tables and manifest. This path-limited archive is the CI equivalent of the local build context; it excludes tracked and ignored market data, results, secrets, and unrelated project files. Fail on any missing commit/object or hash mismatch. Publication is a separate manually dispatched workflow and is blocked unless tests, hash validation, payload file-set validation, and ADR 0013 acceptance have passed.
 - **Portfolio integration:** update the external portfolio repo's root `index.html` to embed the Space and show its direct URL. The direct link is always visible, so it remains usable while the iframe is loading, sleeping, or unavailable. Add a `noscript` link and a short cold-start note.
 
 GitHub is source of truth for the in-repo builder, committed artifact, app, and workflow. The portfolio site's own repository is source of truth for the portfolio card/embed. The Space is a deployment target, not the sole copy of any source or artifact.
@@ -216,7 +250,7 @@ For Gradio, enable a bounded queue with per-handler concurrency 1 and maximum qu
 ### 9A. In this repository
 
 1. The artifact builder reads only the checked-in fixture and pinned code, makes no network requests, and requires no credentials. Dependency installation is the only networked build step. The artifact includes generator version, seed, DGP parameters/formulas, and the simulator caveat.
-2. Local artifact generation refuses staged, unstaged, or untracked changes under `src/`, `scripts/`, `fixtures/`, the builder lock, or `.gitattributes`. CI rebuilds from the manifest's recorded `source_commit`, after verifying it is a 40-character lowercase hex ancestor of `HEAD` and that it contains the builder and build lock. Rebuild in the pinned `linux/amd64` image with fixed thread settings is byte-identical to committed artifact hashes; supported alternate environments remain within `1e-9` numeric tolerance. Git attributes preserve fixture and artifact bytes across checkout.
+2. Local artifact generation refuses staged, unstaged, or untracked changes under `src/`, `scripts/`, `fixtures/`, the builder lock, `.gitattributes`, or the artifact Dockerfile. The local and CI containers receive only the path-limited source archive, never the repository root. CI rebuilds from the manifest's recorded `source_commit`, after verifying it is a 40-character lowercase hex ancestor of `HEAD` and that it contains the builder, build lock, and Dockerfile. The builder runs with network access disabled. Rebuild in the pinned `linux/amd64` image with fixed thread settings is byte-identical to committed artifact hashes; supported alternate environments remain within `1e-9` numeric tolerance. Git attributes preserve fixture and artifact bytes across checkout.
 3. A local-only parity check compares M0–M3 mean QLIKE to real `results/losses.parquet` at `1e-12`. For M4 it compares shared selection helper config ID/score to the real selection manifest and spot-checks fixed dates against real MLP forecasts. Skip without local private files; never write real data to the Space directory.
 4. `volab.models.mlp.select_config` reproduces the committed local MLP selection ID and score. The extraction leaves research output values and every field in `results/mlp_select_manifest.json` unchanged except `code_commit`.
 5. The artifact schema preserves `realised_30d`, `raw_30d`, `floored_30d`, and `floored`; M4 seed mean/spread are in a sidecar; horizon and exact synthetic classification are in the manifest.
@@ -240,20 +274,20 @@ Add these tests as part of implementation; they are proposed test targets, not y
 - `tests/test_mlp.py`: selection helper tie-break and, when local ignored result files exist, reproduction of the committed selected config ID and score.
 - `tests/test_synthetic_fixture.py`: fixture generator version, seed, DGP metadata and disclosure.
 - `tests/test_hf_artifact.py`: schema version, correct columns and floor flag, complete target dates, fixture classification/hash, deterministic build, M4 mean and seed-spread construction, fixed artifact hashes, Git attributes and `.gitignore` gate, and cross-environment numerical tolerance where practical.
-- Rebuild verification test/job: recorded source SHA format, ancestry, required source-tree objects, archive materialization, and equality between rebuilt hashes and the approved file at `HEAD`.
+- Rebuild verification test/job: recorded source SHA format, ancestry, required source-tree objects, path-limited archive materialization, no-network builder invocation, and equality between rebuilt hashes and the approved file at `HEAD`.
 - `tests/test_hf_app.py`: single-origin lookup, unsupported date/model empty state, QLIKE uses floored forecasts, squared error uses raw forecasts, M4 seed spread, no incomplete target, fixed comparison-window labels, metric direction/caption, disclaimer present in every tab and result view, chart labels/alt text, and no winner highlight.
 - `tests/test_hf_publication.py`: exact file-set allowlist, approved SHA validation, real IDs and source URLs parsed from `data/snapshot_manifest.json`, forbidden paths/files/credentials/columns, exact fixture classification and input hashes, and rejection of a mutated/extra payload file.
 - `tests/test_hf_real_parity.py`: local-only, skip when ignored real panel/results are missing; otherwise compare M0–M3 mean QLIKE to `results/losses.parquet` at `1e-12`, compare M4's selected config ID/score to `results/mlp_select_manifest.json`, and spot-check fixed dates against `results/mlp_forecasts.parquet`.
 - Portfolio repository check/manual QA: 360 px layout, successful iframe, sleeping/unreachable fallback, keyboard focus, notice visibility, and `noscript` link.
 
-CI extends the existing two-version Python test job and `smoke_run.py` fixture isolation pattern. The rebuild job uses `fetch-depth: 0`, extracts the manifest's recorded builder commit A from artifact commit B, validates ancestry and required tree objects, and archives A to a fresh temporary build tree. It preserves B's approved checksums outside that archive, runs the pinned container with `SOURCE_COMMIT=A`, then compares the regenerated `approved.sha256` byte-for-byte and validates the tables with `sha256sum -c`. Heavy synthetic MLP artifact generation runs in this dedicated pinned builder container job. The separate publish workflow depends on successful CI and runs artifact/hash/payload verification before upload. Do not put real local parity data into CI artifacts or logs.
+CI extends the existing two-version Python test job and `smoke_run.py` fixture isolation pattern. The rebuild job uses `fetch-depth: 0`, extracts the manifest's recorded builder commit A from artifact commit B, validates ancestry and required tree objects, and archives only the allowlisted source paths from A into a fresh temporary build tree. It builds the hash-locked dependency image from that tree, then runs the builder with `--network none` and `SOURCE_COMMIT=A`. It preserves B's approved checksums outside that archive, compares the regenerated `approved.sha256` byte-for-byte, and validates the tables with `sha256sum -c`. Heavy synthetic MLP artifact generation runs in this dedicated pinned builder container job. The separate publish workflow depends on successful CI and runs artifact/hash/payload verification before upload. Do not put real local parity data into CI artifacts or logs.
 
 ## 11. Rollout and approval gates
 
 1. Implement the behavior-preserving MLP selection helper extraction, fixture DGP metadata, builder, hash-locked build requirements, packaging, and tests. Keep both `hf_space/data/` and `hf_space/approved.sha256` ignored in `.gitignore`.
 2. From the repository root, run either equivalent PowerShell or Bash `docker run` command in §5.0 after the builder code and lock file are committed. The local preflight must pass with a clean builder-input tree. The pinned container is the only artifact-generating environment; verify fixture hashes, schema, dates/count, DGP disclosure, M0–M3 real parity, M4 config ID/score and fixed-date spot checks, the passed host `HEAD` SHA, and the complete staging file set. Do not add the generated files to Git.
 3. Review the local artifact and evidence, then accept ADR 0013. The artifact review is the acceptance evidence; the ADR must be accepted before the first public Git commit of forecast series.
-4. After acceptance, remove both temporary `.gitignore` rules, update the two-state ignore-or-approved-hashes gate test, and commit `hf_space/data/` and repo-side `approved.sha256` in a separately reviewed artifact change B. The publish/verification workflow reads the artifact manifest's recorded builder commit A, verifies A is an ancestor of B and contains the builder plus lock, materializes A with `git archive`, rebuilds using `SOURCE_COMMIT=A`, then compares the generated approval file with B's committed `approved.sha256` and verifies the rebuilt tables. It never substitutes current `HEAD` B for recorded source A or publishes a newly generated, unreviewed artifact.
+4. After acceptance, remove both temporary `.gitignore` rules, update the two-state ignore-or-approved-hashes gate test, and commit `hf_space/data/` and repo-side `approved.sha256` in a separately reviewed artifact change B. The publish/verification workflow reads the artifact manifest's recorded builder commit A, verifies A is an ancestor of B and contains the builder, lock, and Dockerfile, materializes only the allowlisted source paths from A with `git archive`, builds the dependency image, and runs the builder with `--network none` and `SOURCE_COMMIT=A`. It then compares the generated approval file with B's committed `hf_space/approved.sha256` and verifies the rebuilt tables. It never substitutes current `HEAD` B for recorded source A or publishes a newly generated, unreviewed artifact.
 5. Run CI and review the staged Space file list, pinned runtime values, release allowlist, and takedown runbook.
 6. Create the public Space, set the reviewed config/dependencies, choose available CPU hardware, and configure the fine-grained token secret.
 7. Manually dispatch sync. Verify the Space repository/history and live app, including the disclaimer, simulator caveat, exact synthetic provenance, and absence of real values.
