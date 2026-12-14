@@ -60,7 +60,7 @@ def test_space_data_is_ignored_or_matches_approved_hashes() -> None:
 
         pytest.skip("artifact publication gate requires a Git work tree")
     result = subprocess.run(
-        ["git", "check-ignore", "--no-index", "hf_space/data/forecasts.parquet"],
+        ["git", "check-ignore", "--no-index", "hf_space/data/"],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
@@ -68,7 +68,7 @@ def test_space_data_is_ignored_or_matches_approved_hashes() -> None:
     )
 
     if result.returncode == 0:
-        assert "hf_space/data/forecasts.parquet" in result.stdout
+        assert "hf_space/data/" in result.stdout
         approval_ignored = subprocess.run(
             ["git", "check-ignore", "--no-index", "hf_space/approved.sha256"],
             cwd=REPO_ROOT,
