@@ -54,7 +54,15 @@ jobs:
             -e "SOURCE_COMMIT=$recorded" -e OMP_NUM_THREADS=1 -e MKL_NUM_THREADS=1 \
             -e OPENBLAS_NUM_THREADS=1 -e PYTHONHASHSEED=0 "$image" \
             sh -lc '/opt/hf-build-venv/bin/python scripts/build_hf_artifact.py --output-dir hf_space/data && sha256sum hf_space/data/forecasts.parquet hf_space/data/m4_seeds.parquet hf_space/data/losses.parquet hf_space/data/manifest.json > hf_space/approved.sha256'
-          cmp "$source_tree/hf_space/approved.sha256" "$GITHUB_WORKSPACE/hf_space/approved.sha256"
+          # CPU dispatch can differ across hosted runners. Keep exact hashes for the committed
+          # payload, then require the source rebuild to match its values within 1e-9.
+          docker run --rm --network none --platform linux/amd64 --user "$(id -u):$(id -g)" \
+            --mount "type=bind,source=$source_tree,target=/workspace" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/hf_space/data,target=/approved,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/scripts/verify_hf_artifact_rebuild.py,target=/tmp/verify_hf_artifact_rebuild.py,readonly" \
+            --workdir /workspace "$image" \
+            /opt/hf-build-venv/bin/python /tmp/verify_hf_artifact_rebuild.py \
+            --approved-dir /approved --rebuilt-dir /workspace/hf_space/data
           (cd "$source_tree" && sha256sum --check hf_space/approved.sha256)
 
   python-tests:
