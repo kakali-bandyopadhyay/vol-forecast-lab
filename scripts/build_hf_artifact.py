@@ -40,8 +40,7 @@ def sha256(path: Path) -> str:
 
 
 def _assert_fixture(fixture_data: Path) -> dict:
-    root = fixture_data.parent
-    manifest_path = root / "snapshot_manifest.json"
+    manifest_path = fixture_data / "snapshot_manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if manifest.get("data_classification") != CLASSIFICATION:
         raise ValueError("fixture classification is not the approved synthetic value")
