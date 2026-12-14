@@ -42,7 +42,7 @@ jobs:
         uses: huggingface/hub-sync@fdffea8e04104d0bd4e3181c5feb3025f0433ff5
         with:
           github_repo_id: ${{ github.repository }}
-          huggingface_repo_id: kakali-bandyopadhyay/vol-forecast-lab-demo
+          huggingface_repo_id: KakaliBuilds/vol-forecast-lab-demo
           hf_token: ${{ secrets.HF_TOKEN }}
           repo_type: space
           space_sdk: gradio

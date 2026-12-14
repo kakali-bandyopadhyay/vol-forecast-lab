@@ -215,7 +215,7 @@ GitHub is source of truth for the in-repo builder, committed artifact, app, and 
 
 ## 7. Space packaging and deployment values
 
-Proposed Space ID: `kakali-bandyopadhyay/vol-forecast-lab-demo` (verify availability and account ownership before creating it).
+Created Space ID: `KakaliBuilds/vol-forecast-lab-demo` (public Gradio Space, MIT license).
 
 Use this initial config in the Space `README.md` YAML front matter:
 
