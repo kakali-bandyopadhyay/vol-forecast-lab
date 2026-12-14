@@ -34,10 +34,6 @@ results/mlp_forecasts.parquet
 results/har_inputs.parquet
 results/losses.parquet
 
-# Proposed public synthetic forecast artifacts and approvals stay local until ADR 0013 is accepted
-hf_space/data/
-hf_space/approved.sha256
-
 # Build B2 agent memory (SQLite checkpointer + preference store): local only
 runs/memory/
 
