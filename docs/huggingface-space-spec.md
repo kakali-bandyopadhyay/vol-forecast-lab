@@ -89,17 +89,39 @@ Add `scripts/build_hf_artifact.py` as a separate, additive entry point. It loads
 - Compute every per-date loss with `volab.losses` from the published forecast table. M4 is generated separately from `results/losses.parquet`; it must not be assumed to exist there.
 - Provide `--verify-real-parity` as a local-only check. Compare M0–M3 mean QLIKE to `results/losses.parquet` at absolute tolerance `1e-12`. For M4, compare the shared selection helper's result on real validation scores with `results/mlp_select_manifest.json`'s `config_id` and score, then use that selected config for a small fixed spot-check against `results/mlp_forecasts.parquet`. Do not rerun the 18-config selection and full M4 test fit for this parity check. Skip when private ignored files are absent; never copy real results into `hf_space/`.
 
-The only supported artifact-generation environment is the pinned `linux/amd64` container below. It uses a fully pinned, hash-locked `requirements-hf-build.lock` to install the builder dependencies. Run from the repository root in PowerShell:
+The only supported artifact-generation environment is the pinned `linux/amd64` container below. Step 1 must create `requirements-hf-build.lock` with fully pinned package versions and hashes; do not run the container build until that lock file exists. Its PyTorch entry must resolve from the CPU wheel index (`--index-url https://download.pytorch.org/whl/cpu`, `--extra-index-url https://pypi.org/simple`) and contain the CPU wheel hash, not the default CUDA wheel. The builder requires `SOURCE_COMMIT`, rejects a missing or non-40-character lowercase hexadecimal value, and never falls back to `unknown`. The host command derives the value from `git rev-parse HEAD` and checks its format before starting Docker; the container does not need Git and must not install it.
+
+Set `OMP_NUM_THREADS=1`, `MKL_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`, and `PYTHONHASHSEED=0` inside the container. The artifact builder also calls `torch.set_num_threads(1)` before fitting. These fixed settings reduce cross-machine numerical variation. Use either equivalent command form from the repository root.
+
+PowerShell:
 
 ```powershell
+$sourceCommit = (git rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0 -or $sourceCommit -notmatch '^[0-9a-f]{40}$') { throw 'Could not resolve a full HEAD commit SHA' }
 docker run --rm --platform linux/amd64 `
   --mount "type=bind,source=$((Get-Location).Path),target=/workspace" `
   --workdir /workspace `
+  -e "SOURCE_COMMIT=$sourceCommit" `
+  -e OMP_NUM_THREADS=1 -e MKL_NUM_THREADS=1 -e OPENBLAS_NUM_THREADS=1 -e PYTHONHASHSEED=0 `
   python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 `
-  sh -lc "python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r requirements-hf-build.lock && python scripts/build_hf_artifact.py --output-dir hf_space/data"
+  sh -lc "python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r requirements-hf-build.lock && python scripts/build_hf_artifact.py --output-dir hf_space/data && sha256sum hf_space/data/forecasts.parquet hf_space/data/m4_seeds.parquet hf_space/data/losses.parquet hf_space/data/manifest.json > hf_space/approved.sha256"
 ```
 
-The artifact manifest's `package_versions` records the versions inside this container. A non-container run may be used only as a diagnostic: compare numerical values to the container output within `1e-9`; do not use its files as the reviewed or published artifact.
+Bash (for Linux CI):
+
+```bash
+source_commit="$(git rev-parse HEAD)" || exit 1
+[[ "$source_commit" =~ ^[0-9a-f]{40}$ ]] || { echo "Could not resolve a full HEAD commit SHA" >&2; exit 1; }
+docker run --rm --platform linux/amd64 \
+  --mount "type=bind,source=$PWD,target=/workspace" \
+  --workdir /workspace \
+  -e "SOURCE_COMMIT=$source_commit" \
+  -e OMP_NUM_THREADS=1 -e MKL_NUM_THREADS=1 -e OPENBLAS_NUM_THREADS=1 -e PYTHONHASHSEED=0 \
+  python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 \
+  sh -lc 'python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r requirements-hf-build.lock && python scripts/build_hf_artifact.py --output-dir hf_space/data && sha256sum hf_space/data/forecasts.parquet hf_space/data/m4_seeds.parquet hf_space/data/losses.parquet hf_space/data/manifest.json > hf_space/approved.sha256'
+```
+
+The artifact manifest's `package_versions` records the versions inside this container. The build command writes candidate files to both ignored paths, `hf_space/data/` and `hf_space/approved.sha256`; neither is committed before ADR acceptance. A non-container run may be used only as a diagnostic: compare numerical values to the container output within `1e-9`; do not use its files as the reviewed or published artifact.
 
 ### 5.1 Published artifact files
 
@@ -223,7 +245,7 @@ CI extends the existing two-version Python test job and `smoke_run.py` fixture i
 ## 11. Rollout and approval gates
 
 1. Implement the behavior-preserving MLP selection helper extraction, fixture DGP metadata, builder, hash-locked build requirements, packaging, and tests. Keep both `hf_space/data/` and `hf_space/approved.sha256` ignored in `.gitignore`.
-2. From the repository root, run the exact PowerShell `docker run` command in §5.0 after the builder code is committed. The pinned container is the only artifact-generating environment; verify fixture hashes, schema, dates/count, DGP disclosure, M0–M3 real parity, M4 config ID/score and fixed-date spot checks, exact source commit, and the complete staging file set. Do not add the generated files to Git.
+2. From the repository root, run either equivalent PowerShell or Bash `docker run` command in §5.0 after the builder code and lock file are committed. The pinned container is the only artifact-generating environment; verify fixture hashes, schema, dates/count, DGP disclosure, M0–M3 real parity, M4 config ID/score and fixed-date spot checks, the passed host `HEAD` SHA, and the complete staging file set. Do not add the generated files to Git.
 3. Review the local artifact and evidence, then accept ADR 0013. The artifact review is the acceptance evidence; the ADR must be accepted before the first public Git commit of forecast series.
 4. After acceptance, remove both temporary `.gitignore` rules, update the two-state ignore-or-approved-hashes gate test, and commit `hf_space/data/` and repo-side `approved.sha256` in a separately reviewed artifact change. The publish workflow rebuilds in the pinned container and verifies these committed files; it never publishes a newly generated, unreviewed artifact.
 5. Run CI and review the staged Space file list, pinned runtime values, release allowlist, and takedown runbook.
