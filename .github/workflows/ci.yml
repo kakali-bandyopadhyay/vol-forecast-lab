@@ -9,14 +9,24 @@ permissions:
 
 jobs:
   hf-artifact-rebuild:
-    if: ${{ hashFiles('hf_space/data/manifest.json') != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Check whether an approved artifact exists yet
+        id: artifact-state
+        shell: bash
+        run: |
+          if [[ -f hf_space/data/manifest.json ]]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "No committed HF artifact yet; skipping recorded-source rebuild."
+          fi
       - name: Verify approved artifact and rebuild its recorded source commit
+        if: steps.artifact-state.outputs.present == 'true'
         shell: bash
         run: |
           set -euo pipefail
