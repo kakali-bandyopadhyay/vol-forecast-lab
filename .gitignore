@@ -40,3 +40,5 @@ hf_space/approved.sha256
 
 # Build B2 agent memory (SQLite checkpointer + preference store): local only
 runs/memory/
+
+hf_space/staging/

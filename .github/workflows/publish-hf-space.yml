@@ -1,0 +1,57 @@
+name: Publish Hugging Face Forecast Lab Space
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Require a successful CI run for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=20" > "$RUNNER_TEMP/ci-runs.json"
+          python - "$RUNNER_TEMP/ci-runs.json" "$GITHUB_SHA" <<'PY'
+          import json, sys
+          payload = json.load(open(sys.argv[1], encoding="utf-8"))
+          successful = [run for run in payload.get("workflow_runs", [])
+                        if run.get("head_sha") == sys.argv[2]
+                        and run.get("status") == "completed"
+                        and run.get("conclusion") == "success"]
+          if not successful:
+              raise SystemExit("Publishing requires a successful CI workflow run for this exact commit")
+          PY
+      - name: Install the pinned Space runtime for artifact validation
+        run: python -m pip install --requirement hf_space/requirements.txt
+      - name: Validate and stage the reviewed release allowlist
+        run: python scripts/stage_hf_payload.py --output-dir hf_space/staging
+      - name: Sync the allowlisted Space files
+        uses: huggingface/hub-sync@fdffea8e04104d0bd4e3181c5feb3025f0433ff5
+        with:
+          github_repo_id: ${{ github.repository }}
+          huggingface_repo_id: kakali-bandyopadhyay/vol-forecast-lab-demo
+          hf_token: ${{ secrets.HF_TOKEN }}
+          repo_type: space
+          space_sdk: gradio
+          subdirectory: hf_space/staging
+          include: |
+            README.md
+            app.py
+            requirements.txt
+            LICENSE
+            data/*.parquet
+            data/manifest.json
+          delete_removed: true

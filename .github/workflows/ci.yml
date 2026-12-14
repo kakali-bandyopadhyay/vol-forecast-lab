@@ -8,6 +8,45 @@ permissions:
   contents: read
 
 jobs:
+  hf-artifact-rebuild:
+    if: ${{ hashFiles('hf_space/data/manifest.json') != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify approved artifact and rebuild its recorded source commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum --check hf_space/approved.sha256
+          recorded="$(python -c 'import json; print(json.load(open("hf_space/data/manifest.json", encoding="utf-8"))["source_commit"])')"
+          [[ "$recorded" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid recorded source_commit" >&2; exit 1; }
+          git merge-base --is-ancestor "$recorded" HEAD
+          for path in scripts/build_hf_artifact.py requirements-hf-build.lock docker/hf-artifact.Dockerfile \
+                      data/events/cpi.csv data/events/fomc.csv data/events/unscheduled.csv; do
+            git cat-file -e "$recorded:$path"
+          done
+          build_root="$(mktemp -d)"
+          trap 'rm -rf -- "$build_root"' EXIT
+          source_tree="$build_root/source"
+          mkdir -p "$source_tree"
+          archive="$build_root/source.tar"
+          git archive --format=tar --output="$archive" "$recorded" \
+            src scripts fixtures/synthetic data/events requirements-hf-build.lock .gitattributes \
+            docker/hf-artifact.Dockerfile
+          tar -xf "$archive" -C "$source_tree"
+          image="volab-hf-artifact:$recorded"
+          docker build --platform linux/amd64 --file "$source_tree/docker/hf-artifact.Dockerfile" --tag "$image" "$source_tree"
+          docker run --rm --network none --platform linux/amd64 --user "$(id -u):$(id -g)" \
+            --mount "type=bind,source=$source_tree,target=/workspace" --workdir /workspace \
+            -e "SOURCE_COMMIT=$recorded" -e OMP_NUM_THREADS=1 -e MKL_NUM_THREADS=1 \
+            -e OPENBLAS_NUM_THREADS=1 -e PYTHONHASHSEED=0 "$image" \
+            sh -lc '/opt/hf-build-venv/bin/python scripts/build_hf_artifact.py --output-dir hf_space/data && sha256sum hf_space/data/forecasts.parquet hf_space/data/m4_seeds.parquet hf_space/data/losses.parquet hf_space/data/manifest.json > hf_space/approved.sha256'
+          cmp "$source_tree/hf_space/approved.sha256" "$GITHUB_WORKSPACE/hf_space/approved.sha256"
+          (cd "$source_tree" && sha256sum --check hf_space/approved.sha256)
+
   python-tests:
     runs-on: ubuntu-latest
     strategy:

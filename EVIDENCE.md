@@ -67,3 +67,12 @@ from the repo (AWS rows needed a live account on 16 Nov 2026 and cannot be re-ru
 - Evals have 15 questions each: one question ≈ 6.7 pp of hit@5 or accuracy per repeat.
 - Agent verifier limits (wrong field accepted; p-value precision not enforced): open, BUILD_GUIDE Issues 25–26.
 - No trading signal, threshold or rule is drawn from any result.
+
+## 5. Hugging Face publication status
+
+The Gradio app and synthetic artifact pipeline are implemented locally, but no public Space or
+per-date artifact has been published. ADR 0013 remains Proposed; publication stays blocked until
+that decision is accepted and the generated artifact is reviewed and approved. The simulator
+generates GARCH(1,1) returns and a VIX-like series from latent variance, so demo rankings are
+properties of the generator, not market evidence. See [the Space specification](docs/huggingface-space-spec.md)
+and [ADR 0013](docs/adr/0013-synthetic-demo-publication.md).

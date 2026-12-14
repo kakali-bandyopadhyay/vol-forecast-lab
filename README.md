@@ -27,6 +27,12 @@ Misses are reported as results: hybrid retrieval lost to dense in Step 10b; the 
 HAR-X; the PSI drift rule cannot separate drift from regime variation; two agent-verifier limits are
 open. Every claim, its file, its reproduce command and its commit: [EVIDENCE.md](EVIDENCE.md).
 
+## Hugging Face demo
+
+A synthetic-only Gradio Space implementation and portfolio embed are ready locally; the Space is
+not published yet. Public release is blocked until ADR 0013 is accepted and the generated
+artifact is reviewed and committed. See the [Hugging Face Space specification](docs/huggingface-space-spec.md).
+
 ![Forecast comparison](figures/results/fig1_forecast_comparison.svg)
 
 ## Read next
