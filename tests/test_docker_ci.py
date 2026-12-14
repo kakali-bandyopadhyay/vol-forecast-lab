@@ -19,12 +19,14 @@ def test_dockerfile_uses_pinned_non_root_healthchecked_image() -> None:
     assert re.search(r"(?m)^HEALTHCHECK\s+", dockerfile)
 
 
-def test_ci_workflow_has_five_jobs_and_versioned_actions() -> None:
-    """The CI workflow must retain its jobs and pin every action by tag."""
+def test_ci_workflow_has_expected_jobs_and_versioned_actions() -> None:
+    """The CI workflow must retain its checks and pin every action by tag."""
     workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
     jobs = workflow["jobs"]
 
-    assert set(jobs) == {"python-tests", "terraform", "docker-build", "dag-import", "k8s-validate"}
+    assert set(jobs) == {
+        "hf-artifact-rebuild", "python-tests", "terraform", "docker-build", "dag-import", "k8s-validate"
+    }
     for job in jobs.values():
         for step in job.get("steps", []):
             if "uses" in step:
