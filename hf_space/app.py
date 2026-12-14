@@ -215,11 +215,11 @@ def build_app(data_dir: Path = DATA_DIR):
     .comparison-table{border-collapse:collapse;width:100%;font-size:.94rem}
     .comparison-table th,.comparison-table td{border-bottom:1px solid #dbe3ee;text-align:left;padding:8px}
     """
-    @spaces.GPU
+    @spaces.GPU(duration=10)
     def lookup_from_controls(date: str | None, model_name: str | None):
         return lookup_view(data, date, model_name)
 
-    @spaces.GPU
+    @spaces.GPU(duration=10)
     def comparison_on_load():
         return comparison_view(data)
 

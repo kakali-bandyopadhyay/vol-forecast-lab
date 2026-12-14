@@ -23,6 +23,6 @@ This read-only demo explores precomputed forecasts from the repository's synthet
 
 Choose one saved forecast origin or compare the five model series over the fixed synthetic test window. Each origin compares a forecast made at date *t* with variance realised over the next 30 calendar days. QLIKE uses floored forecasts; squared error uses raw forecasts. Window means are descriptive only.
 
-Interactive callbacks run on ZeroGPU to support this account's available Space hardware. The callbacks only read and chart saved artifacts; they do not run model fitting or GPU computations. Each interaction may use ZeroGPU quota and take longer while a GPU is allocated.
+Interactive callbacks run on ZeroGPU to support this account's available Space hardware. The callbacks only read and chart saved artifacts; they do not run model fitting or GPU computations. Each callback has a 10-second maximum allocation to limit quota use, but interactions still use ZeroGPU quota and may wait for allocation. Hugging Face may require sign-in; anonymous users have a smaller daily quota.
 
 The forecast tables are generated from the checked-in synthetic fixture using the model code and loss definitions in this repository. The complete source commit, fixture hashes, generator details, and output hashes are shown in the app's provenance section.
