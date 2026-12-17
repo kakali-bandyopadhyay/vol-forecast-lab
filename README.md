@@ -41,7 +41,7 @@ artifact is reviewed and committed. See the [Hugging Face Space specification](d
 |---|---|
 | [FINDINGS.md](FINDINGS.md) | Every pre-registered result, misses first-class, deviations referenced |
 | [docs/case-study.md](docs/case-study.md) | One-page case study: problem, decisions, controls, results, what failed |
-| [EVIDENCE.md](EVIDENCE.md) | Claim → value → file → command → commit (31 claims) and the boundaries |
+| [EVIDENCE.md](EVIDENCE.md) | Claim → value → file → command → commit (37 claims) and the boundaries |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Layers, code paths, data flows, controls, deployment view |
 | [docs/adr/](docs/adr/README.md) | Ten architecture decision records |
 | [prereg/PREREGISTRATION.md](prereg/PREREGISTRATION.md), [DEVIATIONS.md](prereg/DEVIATIONS.md) | The design frozen before any fit (tag `v0.1-prereg`), and every dated change since |
